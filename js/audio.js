@@ -150,10 +150,13 @@
     });
   }
 
-  // 1小節を8分音符8つに分けた位置（s）を拍に直す。スウィングするドラムでは裏拍を3連の位置にずらす
   const SWING = ['shuffle', 'triplet', 'jazz'];
+  // 1小節を8分音符8つに分けた位置（s）を拍に直す。跳ねるドラムでは裏の8分を3連の3つ目に、16分もそれに合わせてずらす
   function slotBeat(s, swing) {
-    return Math.floor(s / 2) + (s % 2 ? (swing ? 2 / 3 : 0.5) : 0);
+    const beat = Math.floor(s / 2);
+    const r = s - beat * 2;
+    if (!swing) return beat + r / 2;
+    return beat + (r <= 1 ? r * 2 / 3 : 2 / 3 + (r - 1) / 3);
   }
 
   function scheduleMelody(bus, notes, t, beat, rhythm) {

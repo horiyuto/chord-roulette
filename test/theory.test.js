@@ -335,6 +335,9 @@ test('メロディの裏拍の8分音符は、跳ねるドラムのときだけ�
   vm.runInNewContext(fs.readFileSync(require.resolve('../js/audio.js'), 'utf8'), { window });
   const { slotBeat, drumEvents } = window.ChordAudio;
   assert.deepEqual([0, 1, 2, 3, 8].map((s) => slotBeat(s, false)), [0, 0.5, 1, 1.5, 4]);
+  assert.deepEqual([0.5, 1.5, 2.5].map((s) => slotBeat(s, false)), [0.25, 0.75, 1.25]);
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  [[0.5, 1 / 3], [1.5, 5 / 6], [6.5, 3 + 1 / 3]].forEach(([s, beat]) => near(slotBeat(s, true), beat));
   const swung = [0, 1, 2, 3, 4, 5, 6, 7].map((s) => slotBeat(s, true));
   const hats = Array.from(drumEvents('shuffle')).filter((e) => e.sound === 'hat').map((e) => e.beat);
   assert.deepEqual(swung, hats);

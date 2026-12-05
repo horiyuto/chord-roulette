@@ -7,7 +7,7 @@
   // 古いページ（melody.js を読み込まない HTML）でも動くよう、メロディはあるときだけ使う
   const M = window.ChordMelody || null;
   const BAR_COUNTS = [2, 4, 8];
-  const MELODY_STYLES = ['off', 'calm', 'lively'];
+  const MELODY_STYLES = ['off', 'calm', 'lively', 'busy'];
   const STORE_SETTINGS = 'chord-roulette:settings';
   const STORE_HISTORY = 'chord-roulette:history';
   const HISTORY_MAX = 40;
@@ -106,7 +106,7 @@
 
   // ---- メロディ ----
   const melodyOn = () => !!M && state.melody !== 'off';
-  const melodyStyle = () => (state.melody === 'lively' ? 'lively' : 'calm');
+  const melodyStyle = () => (melodyOn() ? state.melody : 'calm');
   const barCode = (notes) => (notes || []).map((n) => `${n.s}.${n.l}.${n.p}`).join(',');
   const tuneCode = (tune) => (M ? M.encode(tune) : '');
 
@@ -446,18 +446,23 @@
     });
   }
 
-  // 1小節のメロディを、8分音符の目盛りに音の高さと音名を並べた小さな譜面にする
+  // 1小節のメロディを、8分音符の目盛りに音の高さと音名を並べた小さな譜面にする。
+  // 16分音符が続いて音名が重なるときは、重なる音名だけ省く（読み上げ用の名前には全部残す）
   function tuneSvg(notes, labels, lo, hi) {
     const slot = 20;
     const top = 16;
     const bottom = 60;
     const y = (p) => top + ((hi - p) / (hi - lo)) * (bottom - top);
     const lines = [2, 4, 6].map((s) => `<line x1="${s * slot}" y1="2" x2="${s * slot}" y2="62"/>`).join('');
+    const shown = [];
     const marks = notes.map((n, k) => {
       const x = n.s * slot;
       const ny = y(n.p);
+      const box = { x: x + 2, y: ny - 3, w: labels[k].length * 6 + 2 };
+      const clash = shown.some((b) => box.x < b.x + b.w && b.x < box.x + box.w && Math.abs(box.y - b.y) < 10);
+      if (!clash) shown.push(box);
       return `<rect x="${x + 1}" y="${ny.toFixed(1)}" width="${n.l * slot - 2}" height="4" rx="2"/>`
-        + `<text x="${x + 2}" y="${(ny - 3).toFixed(1)}">${labels[k]}</text>`;
+        + (clash ? '' : `<text x="${box.x}" y="${box.y.toFixed(1)}">${labels[k]}</text>`);
     }).join('');
     return `<svg viewBox="0 0 160 64" aria-hidden="true" focusable="false">${lines}${marks}</svg>`;
   }
@@ -703,7 +708,7 @@
     bindSeg('color', (v) => { state.color = v; renderSeg('color', v); renderDiatonic(); saveSettings(); });
     bindSeg('outside', (v) => { state.outside = v; renderSeg('outside', v); saveSettings(); });
     bindSeg('feel', (v) => { state.feel = v; renderSeg('feel', v); saveSettings(); });
-    // Off にしてもメロディは残し、表示と再生だけ止める。Calm / Lively を切り替えたときは作り直す
+    // Off にしてもメロディは残し、表示と再生だけ止める。Calm / Lively / Busy を切り替えたときは作り直す
     if ($('melody')) {
       bindSeg('melody', (v) => {
         if (!MELODY_STYLES.includes(v) || v === state.melody) return;
