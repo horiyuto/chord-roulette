@@ -28,6 +28,7 @@
     melody: 'calm',
     startTonic: false,
     randomKey: true,
+    lockDrums: true,
     settingsVersion: 2,
     minorRef: 'tonic',
     historyFilter: 'all',
@@ -43,6 +44,10 @@
   let tuneStyle = null;
   state.bars = BAR_COUNTS.includes(Number(state.bars)) ? Number(state.bars) : 4;
   state.locks = Array.from({ length: state.bars }, () => false);
+  // メロディ・コード・ドラムの固定（大きな 🎲 で変えない）と消音。ドラムの固定だけ保存する
+  const PARTS = ['melody', 'chords', 'drums'];
+  const partLocks = { melody: false, chords: false };
+  const muted = { melody: false, chords: false, drums: false };
   let undo = [];
   let saved = loadJson(STORE_HISTORY, []);
   if (!Array.isArray(saved)) saved = [];
@@ -158,13 +163,106 @@
     render(false, i);
   }
 
+  // 大きな 🎲: 固定していないパートだけを変える
   function roll() {
+    const melodyFree = melodyOn() && !partLocks.melody;
+    const chordsFree = !partLocks.chords;
+    const drumsFree = !state.lockDrums;
+    if (!melodyFree && !chordsFree && !drumsFree) {
+      toast('All parts locked');
+      return;
+    }
+    if (drumsFree) shuffleDrums();
+    if (chordsFree && (melodyFree || !melodyOn())) rollAll();
+    else if (chordsFree) newChords();
+    else if (melodyFree) newMelody();
+  }
+
+  function rollAll() {
     const before = snapshot();
     randomizeKey();
     state.chords = T.generate(options(), state.chords, state.locks);
     state.tune = newTune(state.locks);
     pushUndo(before);
     render(true);
+  }
+
+  // メロディを残して、固定していない小節のコードだけを、そのメロディに合うものへ変える（キーはそのまま）
+  function newChords() {
+    const free = state.locks.map((locked, i) => (locked ? -1 : i)).filter((i) => i >= 0);
+    if (!free.length) {
+      toast('All bars locked');
+      return;
+    }
+    const before = snapshot();
+    if (!melodyOn()) {
+      state.chords = T.generate(options(), state.chords, state.locks);
+      state.tune = newTune(state.locks);
+      pushUndo(before);
+      render(false, 'chords');
+      return;
+    }
+    const name = (c) => T.chordName(state.keyPc, state.mode, c);
+    const avoid = {};
+    free.forEach((i) => { if (i > 0 || !state.startTonic) avoid[i] = state.chords[i]; });
+    let best = null;
+    let changed = 0;
+    for (let n = 0; n < 8 && changed < free.length; n++) {
+      const chords = T.generate(options({ avoid, fit: M.fitLevel ? fitToTune : undefined }), state.chords, state.locks);
+      const count = free.filter((i) => name(chords[i]) !== name(state.chords[i])).length;
+      if (count > changed) {
+        best = chords;
+        changed = count;
+      }
+    }
+    if (!best) {
+      toast('No other chords fit');
+      return;
+    }
+    state.chords = best;
+    pushUndo(before);
+    render(false, 'chords');
+  }
+
+  // i 小節目のメロディに chord がどれだけ合うか（0〜3）
+  function fitToTune(i, chord) {
+    const bars = state.chords.length;
+    const end = i === bars - 1 || (bars === 8 && i === 3);
+    const after = state.tune[(i + 1) % bars];
+    return M.fitLevel(state.keyPc, state.mode, chord, state.tune[i], end, after && after.length ? after[0].p : null);
+  }
+
+  // ドラムのパターンだけを別のものへ（Style やコードは変えない）
+  function shuffleDrums() {
+    const select = $('rhythm');
+    const values = Array.from(select.options).map((o) => o.value).filter((v) => v !== 'none' && v !== state.rhythm);
+    if (!values.length) return;
+    state.rhythm = values[Math.floor(Math.random() * values.length)];
+    select.value = state.rhythm;
+    renderTouchPicker('rhythm');
+    saveSettings();
+  }
+
+  function newDrums() {
+    shuffleDrums();
+    const option = Array.from($('rhythm').options).find((o) => o.value === state.rhythm);
+    if (option) toast(`🥁 ${option.textContent}`);
+  }
+
+  function togglePartLock(part) {
+    if (part === 'drums') {
+      state.lockDrums = !state.lockDrums;
+      saveSettings();
+    } else {
+      partLocks[part] = !partLocks[part];
+    }
+    renderParts();
+  }
+
+  function toggleMute(part) {
+    muted[part] = !muted[part];
+    if (A.Player.setMute) A.Player.setMute(muted);
+    renderParts();
   }
 
   function newProgression() {
@@ -312,7 +410,7 @@
     renderSeg('outside', state.outside);
     renderSeg('feel', state.feel);
     if ($('melody')) renderSeg('melody', state.melody);
-    if ($('newMelody')) $('newMelody').hidden = !melodyOn();
+    renderParts();
     renderSeg('minorRef', state.minorRef);
     renderSeg('historyFilter', state.historyFilter);
     $('bpm').value = state.bpm;
@@ -321,6 +419,31 @@
     $('randomKey').checked = state.randomKey;
     $('minorRef').closest('.field').hidden = state.mode !== 'minor';
     ['key', 'style', 'rhythm'].forEach(renderTouchPicker);
+  }
+
+  const PART_NAMES = { melody: 'Melody', chords: 'Chords', drums: 'Drums' };
+  const cap = (part) => part[0].toUpperCase() + part.slice(1);
+
+  // 古いページ（パートの欄がない HTML）では何もしない
+  function renderParts() {
+    if ($('newMelody')) $('newMelody').hidden = !melodyOn();
+    if ($('melodyPart')) $('melodyPart').hidden = !melodyOn();
+    PARTS.forEach((part) => {
+      const name = PART_NAMES[part];
+      const lock = $(`lock${cap(part)}`);
+      if (lock) {
+        const locked = part === 'drums' ? state.lockDrums : partLocks[part];
+        lock.setAttribute('aria-pressed', String(locked));
+        lock.textContent = locked ? '🔒' : '🔓';
+        lock.title = `${locked ? 'Unlock' : 'Lock'} ${name.toLowerCase()} (keep on shuffle)`;
+      }
+      const mute = $(`mute${cap(part)}`);
+      if (mute) {
+        mute.setAttribute('aria-pressed', String(muted[part]));
+        mute.textContent = muted[part] ? '🔇' : '🔊';
+        mute.title = `${muted[part] ? 'Unmute' : 'Mute'} ${name.toLowerCase()}`;
+      }
+    });
   }
 
   // 1小節のメロディを、8分音符の目盛りに音の高さと音名を並べた小さな譜面にする
@@ -365,6 +488,7 @@
       if (state.locks[i]) card.classList.add('locked');
       if (changedIndex === 'all' || changedIndex === i) card.classList.add('fresh');
       if (changedIndex === 'tune' && !state.locks[i]) card.classList.add('fresh-tune');
+      if (changedIndex === 'chords' && !state.locks[i]) card.classList.add('fresh-chord');
       card.dataset.i = i;
       const n = i + 1;
       const canUndo = !!(undo[i] && undo[i].length);
@@ -534,6 +658,14 @@
     $('roll').addEventListener('click', roll);
     $('play').addEventListener('click', togglePlay);
     if ($('newMelody')) $('newMelody').addEventListener('click', newMelody);
+    if ($('newChords')) $('newChords').addEventListener('click', newChords);
+    if ($('newDrums')) $('newDrums').addEventListener('click', newDrums);
+    PARTS.forEach((part) => {
+      const lock = $(`lock${cap(part)}`);
+      const mute = $(`mute${cap(part)}`);
+      if (lock) lock.addEventListener('click', () => togglePartLock(part));
+      if (mute) mute.addEventListener('click', () => toggleMute(part));
+    });
 
     bindPicker('key', (value) => {
       const before = snapshot();
@@ -634,6 +766,12 @@
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         newMelody();
+      } else if (e.key === 'c' || e.key === 'C') {
+        e.preventDefault();
+        newChords();
+      } else if (e.key === 'd' || e.key === 'D') {
+        e.preventDefault();
+        newDrums();
       } else if (/^[1-8]$/.test(e.key) && Number(e.key) <= state.bars) {
         toggleLock(Number(e.key) - 1);
       }

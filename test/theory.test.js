@@ -339,3 +339,24 @@ test('メロディの裏拍の8分音符は、跳ねるドラムのときだけ�
   const hats = Array.from(drumEvents('shuffle')).filter((e) => e.sound === 'hat').map((e) => e.beat);
   assert.deepEqual(swung, hats);
 });
+
+test('メロディに合うかの判定を渡すと、固定していない小節は合うコードだけから選び、合うものがなければ今のまま', () => {
+  const current = ['I', 'VIm', 'IV', 'V'].map((id, i) => chord('major', id, ['maj', 'm', 'maj', 'maj'][i]));
+  const fitting = { 1: ['IIIm', 'VIm', 'I'], 2: ['IIm', 'IV', 'VIm'], 3: ['V', 'VIIm7b5', 'IIIm'] };
+  for (let seed = 1; seed <= 40; seed++) {
+    for (const feel of ['smooth', 'balanced', 'random']) {
+      const out = T.generate({
+        mode: 'major', color: 'mix', feel, outside: 0.2, bars: 4, avoid: { 1: current[1], 2: current[2], 3: current[3] },
+        fit: (i, c) => (fitting[i] && fitting[i].includes(c.id) ? 3 : 0),
+      }, current, [true, false, false, false], seeded(seed));
+      assert.equal(out.length, 4);
+      assert.equal(out[0], current[0]);
+      [1, 2, 3].forEach((i) => {
+        assert.ok(fitting[i].includes(out[i].id), `${feel} ${seed} bar ${i}: ${out[i].id}`);
+        assert.notEqual(out[i].id, current[i].id);
+      });
+    }
+  }
+  const none = T.generate({ mode: 'major', bars: 4, fit: () => 0 }, current, [false, false, false, false], seeded(1));
+  assert.deepEqual(none, current);
+});

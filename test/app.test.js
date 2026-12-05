@@ -47,7 +47,12 @@ function openApp(hash, entries, { random = Math.random, theory = T, melody = M, 
     ChordAudio: {
       preview: (notes, bass) => previews.push({ notes, bass }),
       previewBar: (notes, bass, tune, bpm) => previews.push({ notes, bass, tune, bpm }),
-      Player: { playing: false, start(getState) { this.playing = true; this.getState = getState; }, stop() { this.playing = false; } },
+      Player: {
+        playing: false,
+        start(getState) { this.playing = true; this.getState = getState; },
+        stop() { this.playing = false; },
+        setMute(muted) { this.muted = Object.assign({}, muted); },
+      },
     },
     history: { replaceState(_state, _title, url) { location.hash = url; } },
   });
@@ -534,4 +539,126 @@ test('melody.js を読み込まない古いページでも、メロディなし�
   app.node('play').click();
   assert.equal(app.window.ChordAudio.Player.getState().melody, null);
   assert.ok(app.entries().every((h) => !('mel' in h)));
+});
+
+function seededRandom(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    return s / 2147483648;
+  };
+}
+
+const PROG = '#m=major&k=0&c=I.maj_VIm.m_IV.maj_V.dom7&t=90';
+const chordsOf = (app) => T.decodeChords(hashParam(app, 'm'), hashParam(app, 'c'));
+
+test('🎹🎲 と C キーはメロディとキーを残し、固定していない小節のコードを、そのメロディに合うものへ変える', () => {
+  for (let seed = 1; seed <= 6; seed++) {
+    const app = openApp(PROG, [], { melody: seededMelody(seed), random: seededRandom(seed) });
+    const tune = tuneOf(app);
+    const names = app.names();
+    app.clickBar(2, '.lock');
+    if (seed % 2) app.node('newChords').click();
+    else pressKey(app, 'c');
+    const after = app.names();
+    assert.deepEqual(tuneOf(app), tune, `seed ${seed}`);
+    assert.equal(hashParam(app, 'k'), '0');
+    assert.equal(after[2], names[2]);
+    assert.ok([0, 1, 3].some((i) => after[i] !== names[i]), `seed ${seed}: ${after}`);
+    chordsOf(app).forEach((chord, i) => {
+      const next = tune[(i + 1) % 4][0];
+      assert.ok(M.fitLevel(0, 'major', chord, tune[i], i === 3, next ? next.p : null) >= 1, `seed ${seed} bar ${i}: ${after[i]}`);
+    });
+    const changed = [0, 1, 3].find((i) => after[i] !== names[i]);
+    app.clickBar(changed, '.undo');
+    assert.equal(app.names()[changed], names[changed]);
+    assert.deepEqual(tuneOf(app), tune);
+  }
+});
+
+test('大きな 🎲 は固定したパートを変えず、ドラムは固定を外したときだけ変わり、その設定は保存される', () => {
+  const app = openApp(PROG, [], { melody: seededMelody(7), random: seededRandom(7) });
+  assert.equal(app.node('lockDrums')['aria-pressed'], 'true');
+  const tune = tuneOf(app);
+  app.node('lockMelody').click();
+  assert.equal(app.node('lockMelody')['aria-pressed'], 'true');
+  const names = app.names();
+  app.node('roll').click();
+  assert.deepEqual(tuneOf(app), tune);
+  assert.equal(hashParam(app, 'k'), '0');
+  assert.notDeepEqual(app.names(), names);
+  assert.equal(app.node('rhythm').value, 'none');
+
+  app.node('lockMelody').click();
+  app.node('lockChords').click();
+  const chords = app.names();
+  pressKey(app, 'r');
+  assert.deepEqual(app.names(), chords);
+  assert.notDeepEqual(tuneOf(app), tune);
+
+  app.node('lockMelody').click();
+  const frozen = app.location.hash;
+  app.node('roll').click();
+  assert.equal(app.node('toast').textContent, 'All parts locked');
+  assert.equal(app.location.hash, frozen);
+
+  app.node('lockDrums').click();
+  assert.equal(app.settings().lockDrums, false);
+  app.node('roll').click();
+  assert.notEqual(app.node('rhythm').value, 'none');
+  assert.equal(app.settings().rhythm, app.node('rhythm').value);
+  assert.equal(app.location.hash, frozen);
+  const reopened = openApp(PROG, [], { settings: app.settings() });
+  assert.equal(reopened.node('lockDrums')['aria-pressed'], 'false');
+  assert.equal(reopened.node('lockMelody')['aria-pressed'], 'false');
+});
+
+test('🥁🎲 と D キーはドラムのパターンだけを変え、弾き方・コード・メロディはそのまま', () => {
+  const app = openApp(PROG, [], { melody: seededMelody(8) });
+  const hash = app.location.hash;
+  const style = app.node('style').value;
+  const seen = new Set();
+  for (let n = 0; n < 6; n++) {
+    const before = app.node('rhythm').value;
+    if (n % 2) pressKey(app, 'D'); else app.node('newDrums').click();
+    const rhythm = app.node('rhythm').value;
+    assert.notEqual(rhythm, before);
+    assert.notEqual(rhythm, 'none');
+    assert.equal(app.settings().rhythm, rhythm);
+    seen.add(rhythm);
+  }
+  assert.ok(seen.size > 1);
+  assert.equal(app.node('style').value, style);
+  assert.equal(app.location.hash, hash);
+});
+
+test('🔇 はパートごとに再生の音だけを消し、保存はしない。メロディを Off にするとメロディの欄を隠す', () => {
+  const app = openApp(PROG, [], { melody: seededMelody(9) });
+  const Player = app.window.ChordAudio.Player;
+  app.node('play').click();
+  app.node('muteChords').click();
+  assert.deepEqual(Player.muted, { melody: false, chords: true, drums: false });
+  assert.equal(app.node('muteChords')['aria-pressed'], 'true');
+  assert.equal(app.node('muteChords').textContent, '🔇');
+  app.node('muteMelody').click();
+  app.node('muteChords').click();
+  assert.deepEqual(Player.muted, { melody: true, chords: false, drums: false });
+  assert.ok(Player.getState().melody, 'muting keeps the melody in the loop');
+  assert.ok(!('muted' in app.settings()) && !('muteMelody' in app.settings()));
+
+  assert.equal(app.node('melodyPart').hidden, false);
+  pick(app, 'melody', 'off');
+  assert.equal(app.node('melodyPart').hidden, true);
+  assert.equal(openApp(PROG, [], { melody: null }).node('melodyPart').hidden, true);
+});
+
+test('メロディを Off にしているときの 🎹🎲 は、キーを変えずにコードを選び直す', () => {
+  const app = openApp(PROG, [], { melody: seededMelody(10), settings: { melody: 'off', settingsVersion: 2 } });
+  const names = app.names();
+  app.node('newChords').click();
+  assert.notDeepEqual(app.names(), names);
+  assert.equal(hashParam(app, 'k'), '0');
+  app.node('lockChords').click();
+  app.node('roll').click();
+  assert.equal(app.node('toast').textContent, 'All parts locked');
 });

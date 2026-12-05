@@ -143,3 +143,18 @@ test('音名はキーとコードに合わせて ♯/♭ を書き分ける', ()
   const bIII = { deg: 2, semi: 3, q: 'maj', tag: 'borrowed' };
   assert.equal(M.noteNames(1, 'major', bIII, [64, 66, 68, 69].map((p) => ({ p }))).join(' '), 'E F♯ G♯ A');
 });
+
+test('残したメロディに別のコードがどれだけ合うかを、強拍・弱拍・フレーズ末の決まりで測る', () => {
+  const c = (id, q) => T.chordFromId('major', id, q);
+  const bar = [{ s: 0, l: 2, p: 60 }, { s: 2, l: 2, p: 62 }, { s: 4, l: 4, p: 64 }];
+  const fit = (chord, final, notes = bar, next = 60) => M.fitLevel(0, 'major', chord, notes, final, next);
+  assert.equal(fit(c('I', 'maj'), false), 3);
+  assert.equal(fit(c('VIm', 'm'), false), 3);
+  assert.equal(fit(c('V', 'maj'), false), 0, 'C on the downbeat is not in G');
+  assert.equal(fit(c('IV', 'maj'), false), 0, 'E on beat 3 is not in F');
+  assert.equal(fit(c('IV', 'M7'), false), 3);
+  assert.equal(fit(c('IV', 'M7'), true), 2, 'a phrase should not end on the 7th');
+  assert.equal(fit(c('I', 'maj'), false, [{ s: 0, l: 2, p: 60 }, { s: 2, l: 2, p: 62 }, { s: 4, l: 4, p: 67 }], null), 1, 'D leaps away');
+  assert.equal(fit(c('I', 'maj'), false, [{ s: 0, l: 2, p: 60 }, { s: 2, l: 1, p: 61 }, { s: 3, l: 1, p: 62 }, { s: 4, l: 4, p: 64 }], null), 1);
+  assert.equal(fit(c('V', 'maj'), true, []), 3, 'a silent bar fits anything');
+});
