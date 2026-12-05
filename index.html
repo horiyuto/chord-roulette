@@ -6,7 +6,7 @@
   <title>Chord Roulette</title>
   <meta name="description" content="Roll a chord progression with a singable melody and play it as a 2-, 4- or 8-bar loop with drums.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=melody">
+  <link rel="stylesheet" href="style.css?v=parts">
 </head>
 <body>
   <header class="site-header">
@@ -102,9 +102,29 @@
     </section>
 
     <section class="actions">
-      <button type="button" id="roll" class="btn primary" aria-label="Roll progression" title="Roll progression (R or Enter)">🎲</button>
-      <button type="button" id="newMelody" class="btn" aria-label="New melody" title="New melody (M)">🎵</button>
+      <button type="button" id="roll" class="btn primary" aria-label="Shuffle" title="Shuffle unlocked parts (R or Enter)">🎲</button>
       <button type="button" id="play" class="btn" aria-label="Play" title="Play (Space)">▶</button>
+    </section>
+
+    <section class="parts" aria-label="Parts">
+      <div class="part" id="melodyPart" role="group" aria-label="Melody">
+        <span class="part-icon" title="Melody" aria-hidden="true">🎵</span>
+        <button type="button" id="newMelody" class="icon" aria-label="New melody" title="New melody, keep chords (M)">🎲</button>
+        <button type="button" id="lockMelody" class="icon lock" aria-label="Lock melody" aria-pressed="false">🔓</button>
+        <button type="button" id="muteMelody" class="icon mute" aria-label="Mute melody" aria-pressed="false">🔊</button>
+      </div>
+      <div class="part" id="chordsPart" role="group" aria-label="Chords">
+        <span class="part-icon" title="Chords" aria-hidden="true">🎹</span>
+        <button type="button" id="newChords" class="icon" aria-label="New chords" title="New chords, keep melody (C)">🎲</button>
+        <button type="button" id="lockChords" class="icon lock" aria-label="Lock chords" aria-pressed="false">🔓</button>
+        <button type="button" id="muteChords" class="icon mute" aria-label="Mute chords" aria-pressed="false">🔊</button>
+      </div>
+      <div class="part" id="drumsPart" role="group" aria-label="Drums">
+        <span class="part-icon" title="Drums" aria-hidden="true">🥁</span>
+        <button type="button" id="newDrums" class="icon" aria-label="New drums" title="New drum pattern (D)">🎲</button>
+        <button type="button" id="lockDrums" class="icon lock" aria-label="Lock drums" aria-pressed="true">🔒</button>
+        <button type="button" id="muteDrums" class="icon mute" aria-label="Mute drums" aria-pressed="false">🔊</button>
+      </div>
     </section>
 
     <section class="result" aria-live="polite">
@@ -178,16 +198,16 @@
   <footer class="site-footer">
     <details>
       <summary>Shortcuts</summary>
-      <p><kbd>Space</kbd> Play / Stop · <kbd>Enter</kbd> / <kbd>R</kbd> Roll · <kbd>M</kbd> New melody · <kbd>1</kbd>–<kbd>8</kbd> Lock bar</p>
+      <p><kbd>Space</kbd> Play / Stop · <kbd>Enter</kbd> / <kbd>R</kbd> Shuffle · <kbd>M</kbd> Melody · <kbd>C</kbd> Chords · <kbd>D</kbd> Drums · <kbd>1</kbd>–<kbd>8</kbd> Lock bar</p>
     </details>
     <p>Inspired by <a href="https://github.com/liotier/AkaiMPC" target="_blank" rel="noopener">liotier/AkaiMPC</a> (Unlicense)</p>
   </footer>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/theory.js?v=feel"></script>
-  <script src="js/melody.js?v=melody"></script>
-  <script src="js/audio.js?v=melody"></script>
-  <script src="js/app.js?v=melody"></script>
+  <script src="js/theory.js?v=parts"></script>
+  <script src="js/melody.js?v=parts"></script>
+  <script src="js/audio.js?v=parts"></script>
+  <script src="js/app.js?v=parts"></script>
 </body>
 </html>

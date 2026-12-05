@@ -167,6 +167,30 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 
 .actions .btn[hidden] { display: none; }
 
+.parts {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -4px 0 16px;
+}
+
+.part {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: 2px;
+  justify-items: center;
+  padding: 4px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.part[hidden] { display: none; }
+.part-icon { grid-column: 1 / -1; line-height: 1.2; }
+.part .icon { width: 32px; height: 32px; }
+.mute[aria-pressed="true"] { background: var(--pink); border-color: var(--pink); }
+
 .bars {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -191,7 +215,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .bar.now { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(242, 182, 76, 0.35); }
 .bar.fresh .chord,
 .bar.fresh .tune,
-.bar.fresh-tune .tune { animation: pop 0.35s ease-out; }
+.bar.fresh-tune .tune,
+.bar.fresh-chord .chord { animation: pop 0.35s ease-out; }
 
 @keyframes pop {
   from { opacity: 0; transform: translateY(6px) scale(0.98); }
@@ -201,7 +226,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 @media (prefers-reduced-motion: reduce) {
   .bar.fresh .chord,
   .bar.fresh .tune,
-  .bar.fresh-tune .tune { animation: none; }
+  .bar.fresh-tune .tune,
+  .bar.fresh-chord .chord { animation: none; }
 }
 
 .bar-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }

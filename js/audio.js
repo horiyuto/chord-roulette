@@ -378,9 +378,13 @@
   }
 
   // ループ再生。getState() は毎小節の頭で呼ばれ、最新のコード・テンポを返す
+  // コード・メロディ・ドラムは別々の音量でつなぎ、setMute で再生中でもすぐに消音できる
+  const PARTS = ['chords', 'melody', 'drums'];
   const Player = {
     playing: false,
     bus: null,
+    parts: null,
+    muted: {},
     timer: null,
     raf: null,
     queue: [],
@@ -389,6 +393,13 @@
       this.stop();
       this.playing = true;
       this.bus = newBus();
+      this.parts = {};
+      PARTS.forEach((part) => {
+        const g = ctx.createGain();
+        g.gain.value = this.muted[part] ? 0 : 1;
+        g.connect(this.bus);
+        this.parts[part] = g;
+      });
       this.bar = 0;
       this.next = ctx.currentTime + 0.08;
       this.queue = [];
@@ -397,9 +408,9 @@
           const s = getState();
           const beat = 60 / s.bpm;
           const i = this.bar % s.voicings.length;
-          scheduleBar(this.bus, s.style, s.voicings[i], s.bass[i], this.next, beat);
-          scheduleDrums(this.bus, s.rhythm, this.bar, this.next, beat);
-          if (s.melody && s.melody[i]) scheduleMelody(this.bus, s.melody[i], this.next, beat, s.rhythm);
+          scheduleBar(this.parts.chords, s.style, s.voicings[i], s.bass[i], this.next, beat);
+          scheduleDrums(this.parts.drums, s.rhythm, this.bar, this.next, beat);
+          if (s.melody && s.melody[i]) scheduleMelody(this.parts.melody, s.melody[i], this.next, beat, s.rhythm);
           this.queue.push({ bar: i, time: this.next });
           this.next += beat * 4;
           this.bar += 1;
@@ -422,7 +433,18 @@
       this.timer = null;
       this.raf = null;
       this.bus = null;
+      this.parts = null;
       this.playing = false;
+    },
+    setMute(muted) {
+      this.muted = Object.assign({}, muted);
+      if (!this.parts) return;
+      const t = ctx.currentTime;
+      PARTS.forEach((part) => {
+        const gain = this.parts[part].gain;
+        gain.cancelScheduledValues(t);
+        gain.setTargetAtTime(this.muted[part] ? 0 : 1, t, 0.015);
+      });
     },
   };
 

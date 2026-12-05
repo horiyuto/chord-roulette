@@ -359,6 +359,30 @@
     return notes && notes.length ? notes.map((n) => [n.s, n.l]) : null;
   }
 
+  // 残したメロディ1小節に、別のコードがどれだけ合うか（メロディを作るときと同じ決まりで判定）。
+  // 0: 強拍の音が構成音でない ／ 1: 弱拍の音が合わない ／ 2: フレーズ末の音が安定しない ／ 3: よく合う
+  // next は次の小節の最初の音（コードトーン以外の音が2度で進むかを見る）
+  function fitLevel(keyPc, mode, chord, notes, final, next) {
+    if (!notes || !notes.length) return 3;
+    const info = chordInfo(keyPc, mode, chord);
+    let level = 3;
+    for (let k = 0; k < notes.length; k++) {
+      const n = notes[k];
+      const pc = mod(n.p, 12);
+      const note = describe(n.s, n.l, false);
+      if (note.strong && !info.strong.includes(pc)) return 0;
+      if (!allowed(pc, note, info)) {
+        level = 1;
+      } else if (!info.tones.includes(pc)) {
+        const after = k + 1 < notes.length ? notes[k + 1].p : next;
+        const d = after == null ? 1 : Math.abs(after - n.p);
+        if (d < 1 || d > 2) level = 1;
+      }
+    }
+    if (level > 2 && final && !info.stable.includes(mod(notes[notes.length - 1].p, 12))) level = 2;
+    return level;
+  }
+
   // 固定していない小節を移調する。1オクターブ上下のうち、音域に収まるほうを選ぶ
   function transpose(tune, semis, locks) {
     const d = mod(semis, 12);
@@ -458,7 +482,7 @@
 
   const api = {
     SLOTS, LOW, HIGH, RHYTHMS, PLANS,
-    chordInfo, generate, rhythmOf, transpose, encode, decode, noteName, noteNames,
+    chordInfo, generate, rhythmOf, fitLevel, transpose, encode, decode, noteName, noteNames,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
