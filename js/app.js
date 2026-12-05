@@ -10,6 +10,8 @@
   const MELODY_STYLES = ['off', 'calm', 'lively', 'busy'];
   const STORE_SETTINGS = 'chord-roulette:settings';
   const STORE_HISTORY = 'chord-roulette:history';
+  const STORE_SONGS = 'chord-roulette:songs';
+  const SECTION_NAMES = ['Verse', 'Pre-chorus', 'Chorus', 'Bridge'];
   const HISTORY_MAX = 40;
   const UNDO_MAX = 20;
 
@@ -32,6 +34,7 @@
     settingsVersion: 2,
     minorRef: 'tonic',
     historyFilter: 'all',
+    songId: 0,
   };
 
   const storedSettings = loadJson(STORE_SETTINGS, {});
@@ -51,6 +54,7 @@
   let undo = [];
   let saved = loadJson(STORE_HISTORY, []);
   if (!Array.isArray(saved)) saved = [];
+  let songs = loadSongs();
 
   function loadJson(key, fallback) {
     try {
@@ -64,8 +68,10 @@
   function saveJson(key, value) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
+      return true;
     } catch (_) {
       /* プライベートモードなどでは保存しない */
+      return false;
     }
   }
 
@@ -467,8 +473,8 @@
     return `<svg viewBox="0 0 160 64" aria-hidden="true" focusable="false">${lines}${marks}</svg>`;
   }
 
-  function tuneRange() {
-    const ps = [].concat(...state.tune).map((n) => n.p);
+  function tuneRange(tune = state.tune) {
+    const ps = [].concat(...tune).map((n) => n.p);
     let lo = ps.length ? Math.min(...ps) - 1 : 60;
     let hi = ps.length ? Math.max(...ps) + 1 : 72;
     const extra = 14 - (hi - lo);
@@ -571,16 +577,290 @@
     });
   }
 
-  function updateHash() {
+  function hashFor(e) {
     const p = new URLSearchParams({
-      m: state.mode,
-      k: String(state.keyPc),
-      c: T.encodeChords(state.chords),
-      t: String(state.bpm),
-      b: String(state.bars),
+      m: e.mode,
+      k: String(e.keyPc),
+      c: e.code,
+      t: String(e.bpm),
+      b: String(e.bars),
     });
-    if (M) p.set('mel', tuneCode(state.tune));
-    window.history.replaceState(null, '', `#${p.toString()}`);
+    if (e.mel != null) p.set('mel', e.mel);
+    return p.toString();
+  }
+
+  function updateHash() {
+    window.history.replaceState(null, '', `#${hashFor(Object.assign(currentEntry(), { bpm: state.bpm }))}`);
+  }
+
+  // ---- 曲ノート: ループをセクションとして曲にまとめ、小節ごとに歌詞を付ける（このブラウザにだけ保存）----
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  const nextId = (list) => list.reduce((max, x) => Math.max(max, x.id), 0) + 1;
+  const openSong = () => songs.find((s) => s.id === state.songId) || null;
+  const sectionName = (sec, k) => sec.name || `Section ${k + 1}`;
+  const ask = (message) => typeof window.confirm !== 'function' || window.confirm(message);
+
+  function cleanSection(x) {
+    if (!x || typeof x !== 'object' || !Number.isInteger(x.id) || !Number.isInteger(x.keyPc)) return null;
+    if ((x.mode !== 'major' && x.mode !== 'minor') || typeof x.code !== 'string') return null;
+    const chords = T.decodeChords(x.mode, x.code);
+    if (!chords || !BAR_COUNTS.includes(chords.length)) return null;
+    const lyrics = Array.isArray(x.lyrics) ? x.lyrics : [];
+    const sec = {
+      id: x.id,
+      name: typeof x.name === 'string' ? x.name : '',
+      keyPc: T.mod(x.keyPc, 12),
+      mode: x.mode,
+      code: x.code,
+      bpm: Number(x.bpm) >= 50 && Number(x.bpm) <= 180 ? Math.round(Number(x.bpm)) : defaults.bpm,
+      lyrics: chords.map((_, i) => (typeof lyrics[i] === 'string' ? lyrics[i] : '')),
+    };
+    if (typeof x.mel === 'string' && (!M || M.decode(x.mel, chords.length))) sec.mel = x.mel;
+    return sec;
+  }
+
+  function cleanSong(x) {
+    if (!x || typeof x !== 'object' || !Number.isInteger(x.id) || !Array.isArray(x.sections)) return null;
+    const ids = new Set();
+    return {
+      id: x.id,
+      title: typeof x.title === 'string' ? x.title : '',
+      at: Number(x.at) || 0,
+      sections: x.sections.map(cleanSection).filter((s) => s && !ids.has(s.id) && ids.add(s.id)),
+    };
+  }
+
+  function loadSongs() {
+    const list = loadJson(STORE_SONGS, []);
+    const ids = new Set();
+    return Array.isArray(list) ? list.map(cleanSong).filter((s) => s && !ids.has(s.id) && ids.add(s.id)) : [];
+  }
+
+  function saveSongs(song) {
+    if (song) song.at = Date.now();
+    if (!saveJson(STORE_SONGS, songs)) toast("Couldn't save in this browser");
+  }
+
+  // 今のループ（メロディを出しているときはメロディも）をセクションの中身にする。歌詞は小節数に合わせて残す
+  function loopForSection(lyrics) {
+    const e = currentEntry();
+    const sec = { keyPc: e.keyPc, mode: e.mode, code: e.code, bpm: state.bpm };
+    sec.lyrics = state.chords.map((_, i) => (lyrics && lyrics[i]) || '');
+    if (melodyOn()) sec.mel = e.mel;
+    return sec;
+  }
+
+  function addSection(song) {
+    const n = song.sections.length;
+    const sec = Object.assign({ id: nextId(song.sections), name: SECTION_NAMES[n] || `Section ${n + 1}` }, loopForSection());
+    song.sections.push(sec);
+    return sec;
+  }
+
+  function sectionVoices(sec, i) {
+    const chords = T.decodeChords(sec.mode, sec.code);
+    return [T.voiceProgression(sec.keyPc, chords, true)[i], T.bassNote(sec.keyPc, chords[i])];
+  }
+
+  function sheetText(song) {
+    const base = String(location.href || '').split('#')[0];
+    const lines = [song.title || 'Untitled'];
+    song.sections.forEach((sec, k) => {
+      const chords = T.decodeChords(sec.mode, sec.code);
+      const cells = chords.map((c, i) => `[${T.chordName(sec.keyPc, sec.mode, c)}]${sec.lyrics[i]}`);
+      lines.push('', `${sectionName(sec, k)} (${T.keyLabel(sec.keyPc, sec.mode)}, ${sec.bpm} BPM)`);
+      for (let i = 0; i < cells.length; i += 4) lines.push(cells.slice(i, i + 4).join(' '));
+      lines.push(`${base}#${hashFor(Object.assign({ bars: chords.length }, sec))}`);
+    });
+    return lines.join('\n');
+  }
+
+  function copySheet(song) {
+    const text = sheetText(song);
+    const clip = window.navigator && window.navigator.clipboard;
+    const showText = () => {
+      renderSongs(text);
+      const area = $('songs').querySelector('.sheet-text');
+      if (area && area.select) area.select();
+    };
+    if (!clip || typeof clip.writeText !== 'function') {
+      showText();
+      return;
+    }
+    Promise.resolve().then(() => clip.writeText(text)).then(() => toast('Chord sheet copied'), showText);
+  }
+
+  function songListHtml() {
+    const items = songs.slice().sort((a, b) => b.at - a.at).map((s) => {
+      const n = s.sections.length;
+      return `<li><button type="button" class="song-open" data-act="open" data-song="${s.id}">
+          <span class="song-name">${esc(s.title) || 'Untitled'}</span>
+          <span class="song-meta">${n} ${n === 1 ? 'section' : 'sections'}${s.at ? ` · ${formatDate(s.at)}` : ''}</span>
+        </button></li>`;
+    }).join('');
+    return `<button type="button" class="btn small" data-act="new" title="New song from this loop">＋ New song</button>
+      ${items ? `<ol class="song-list">${items}</ol>` : ''}
+      <p class="note">Saved in this browser only.</p>`;
+  }
+
+  function sectionHtml(sec, k, count) {
+    const chords = T.decodeChords(sec.mode, sec.code);
+    const tune = M && sec.mel ? M.decode(sec.mel, chords.length) : null;
+    const [lo, hi] = tune ? tuneRange(tune) : [0, 1];
+    const name = esc(sectionName(sec, k));
+    const tool = (act, symbol, title, off) => `<button type="button" class="icon" data-act="${act}" title="${title}" aria-label="${title}: ${name}"${off ? ' disabled' : ''}>${symbol}</button>`;
+    const bars = chords.map((c, i) => {
+      const labels = tune ? M.noteNames(sec.keyPc, sec.mode, c, tune[i]) : [];
+      const staff = tune
+        ? `<button type="button" class="tune" data-act="tune" data-bar="${i}" title="Play melody" aria-label="Play melody, bar ${i + 1}: ${labels.join(' ') || 'rest'}">${tuneSvg(tune[i], labels, lo, hi)}</button>`
+        : '';
+      return `<div class="sheet-bar">
+          <button type="button" class="sheet-chord" data-act="chord" data-bar="${i}" title="Preview chord">${T.chordName(sec.keyPc, sec.mode, c)}</button>
+          <input type="text" class="lyric" data-field="lyric" data-bar="${i}" value="${esc(sec.lyrics[i])}"${i ? '' : ' placeholder="Lyrics"'} aria-label="Lyrics, bar ${i + 1}" maxlength="200" autocomplete="off">
+          ${staff}
+        </div>`;
+    }).join('');
+    return `<section class="sheet" data-sec="${sec.id}">
+        <div class="sheet-head">
+          <input type="text" class="sec-name" data-field="name" value="${esc(sec.name)}" placeholder="Section ${k + 1}" aria-label="Section name" maxlength="40" autocomplete="off">
+          <span class="sec-key">${T.keyLabel(sec.keyPc, sec.mode)} · ${sec.bpm}</span>
+          <span class="tools">${tool('load', '▶', 'Open and play')}${tool('replace', '📥', 'Replace with current loop')}${tool('up', '↑', 'Move up', k === 0)}${tool('down', '↓', 'Move down', k === count - 1)}${tool('remove', '✕', 'Remove section')}</span>
+        </div>
+        <div class="sheet-bars" data-count="${chords.length}">${bars}</div>
+      </section>`;
+  }
+
+  function songHtml(song, text) {
+    const sections = song.sections.map((sec, k) => sectionHtml(sec, k, song.sections.length)).join('');
+    return `<div class="song-head">
+        <button type="button" class="icon" data-act="back" title="All songs" aria-label="All songs">←</button>
+        <input type="text" class="song-title" data-field="title" value="${esc(song.title)}" placeholder="Untitled" aria-label="Song title" maxlength="80" autocomplete="off">
+        <button type="button" class="icon" data-act="copy" title="Copy chord sheet" aria-label="Copy chord sheet">📋</button>
+        <button type="button" class="icon" data-act="deleteSong" title="Delete song" aria-label="Delete song">🗑</button>
+      </div>
+      ${text ? `<textarea class="sheet-text" readonly rows="8" aria-label="Chord sheet">${esc(text)}</textarea>` : ''}
+      ${sections}
+      <button type="button" class="btn small" data-act="add" title="Add the current loop as a section">＋ Add this loop</button>`;
+  }
+
+  function renderSongs(text) {
+    const box = $('songs');
+    if (!box) return;
+    const song = openSong();
+    box.innerHTML = song ? songHtml(song, text) : songListHtml();
+  }
+
+  function openSongView(id) {
+    state.songId = id;
+    saveSettings();
+    renderSongs();
+  }
+
+  function songAction(act, btn, song, sec) {
+    if (act === 'new') {
+      const fresh = { id: nextId(songs), title: '', at: 0, sections: [] };
+      addSection(fresh);
+      songs.push(fresh);
+      saveSongs(fresh);
+      openSongView(fresh.id);
+    } else if (act === 'open') {
+      openSongView(Number(btn.dataset.song));
+    } else if (act === 'back') {
+      openSongView(0);
+    } else if (!song) {
+      /* 曲を開いていないときは、以下の操作はしない */
+    } else if (act === 'add') {
+      toast(`Added: ${addSection(song).name}`);
+      saveSongs(song);
+      renderSongs();
+    } else if (act === 'copy') {
+      copySheet(song);
+    } else if (act === 'deleteSong') {
+      if (!ask(`Delete "${song.title || 'Untitled'}"?`)) return;
+      songs = songs.filter((s) => s !== song);
+      saveSongs();
+      openSongView(0);
+    } else if (sec) {
+      sectionAction(act, btn, song, sec);
+    }
+  }
+
+  function sectionAction(act, btn, song, sec) {
+    const k = song.sections.indexOf(sec);
+    const bar = Number(btn.dataset.bar);
+    if (act === 'chord') {
+      A.preview(...sectionVoices(sec, bar));
+      return;
+    }
+    if (act === 'tune') {
+      if (A.previewBar && sec.mel) A.previewBar(...sectionVoices(sec, bar), M.decode(sec.mel, sec.lyrics.length)[bar], sec.bpm);
+      return;
+    }
+    if (act === 'load') {
+      state.bpm = sec.bpm;
+      loadEntry(sec);
+      if (!A.Player.playing) togglePlay();
+      toast(sectionName(sec, k));
+      return;
+    }
+    if (act === 'replace') {
+      const lost = sec.lyrics.slice(state.bars).some((l) => l.trim());
+      if (!ask(`Replace ${sectionName(sec, k)} with the current loop?${lost ? ` Lyrics after bar ${state.bars} will be removed.` : ''}`)) return;
+      const next = loopForSection(sec.lyrics);
+      delete sec.mel;
+      Object.assign(sec, next);
+    } else if (act === 'up' || act === 'down') {
+      const to = act === 'up' ? k - 1 : k + 1;
+      if (to < 0 || to >= song.sections.length) return;
+      song.sections.splice(k, 1);
+      song.sections.splice(to, 0, sec);
+    } else if (act === 'remove') {
+      if (!ask(`Remove ${sectionName(sec, k)}?`)) return;
+      song.sections.splice(k, 1);
+    } else {
+      return;
+    }
+    saveSongs(song);
+    renderSongs();
+  }
+
+  function bindSongs() {
+    const box = $('songs');
+    if (!box) return;
+    box.addEventListener('click', (e) => {
+      const btn = e.target.closest && e.target.closest('[data-act]');
+      if (!btn || btn.disabled) return;
+      const song = openSong();
+      const el = e.target.closest('[data-sec]');
+      const sec = song && el ? song.sections.find((s) => s.id === Number(el.dataset.sec)) : null;
+      songAction(btn.dataset.act, btn, song, sec);
+    });
+    // 入力中は描き直さず、そのまま保存する（フォーカスやカーソル位置を保つ）
+    box.addEventListener('input', (e) => {
+      const el = e.target;
+      const field = el && el.dataset && el.dataset.field;
+      const song = openSong();
+      if (!field || !song) return;
+      const value = String(el.value);
+      if (field === 'title') {
+        song.title = value;
+      } else {
+        const holder = el.closest('[data-sec]');
+        const sec = holder && song.sections.find((s) => s.id === Number(holder.dataset.sec));
+        const bar = Number(el.dataset.bar);
+        if (!sec) return;
+        if (field === 'name') sec.name = value;
+        else if (field === 'lyric' && Number.isInteger(bar) && bar >= 0 && bar < sec.lyrics.length) sec.lyrics[bar] = value;
+        else return;
+      }
+      saveSongs(song);
+    });
+    // 別のタブで曲を編集したら読み直す
+    window.addEventListener('storage', (e) => {
+      if (e.key !== STORE_SONGS) return;
+      songs = loadSongs();
+      renderSongs();
+    });
   }
 
   function render(all, changedIndex) {
@@ -744,6 +1024,7 @@
       saveJson(STORE_HISTORY, saved);
       renderHistory();
     });
+    bindSongs();
 
     // マウス・タッチで押したボタンからフォーカスを外し、ショートカットが効くようにする。
     // 選択欄は click で外すと開いたばかりのピッカーが閉じるため、マウスで選び終えた change のときだけ外す。
@@ -824,6 +1105,7 @@
     resetUndo();
     bind();
     render(true);
+    renderSongs();
   }
 
   init();

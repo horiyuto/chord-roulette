@@ -26,7 +26,7 @@ function element() {
   };
 }
 
-function openApp(hash, entries, { random = Math.random, theory = T, melody = M, settings } = {}) {
+function openApp(hash, entries, { random = Math.random, theory = T, melody = M, settings, songs } = {}) {
   const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
   const nodes = new Map(Array.from(html.matchAll(/ id="([^"]+)"/g), (m) => [m[1], Object.assign(element(), { id: m[1] })]));
   for (const [, id, content] of html.matchAll(/<select id="([^"]+)">([\s\S]*?)<\/select>/g)) {
@@ -39,6 +39,7 @@ function openApp(hash, entries, { random = Math.random, theory = T, melody = M, 
   const historyKey = 'chord-roulette:history';
   const storage = new Map([[historyKey, JSON.stringify(entries)]]);
   if (settings) storage.set('chord-roulette:settings', JSON.stringify(settings));
+  if (songs !== undefined) storage.set('chord-roulette:songs', typeof songs === 'string' ? songs : JSON.stringify(songs));
   const location = { hash };
   const previews = [];
   const window = Object.assign(element(), {
@@ -67,6 +68,7 @@ function openApp(hash, entries, { random = Math.random, theory = T, melody = M, 
   return {
     node: (id) => nodes.get(id), entries: () => JSON.parse(storage.get(historyKey)), window, document, location, previews,
     settings: () => JSON.parse(storage.get('chord-roulette:settings')),
+    songs: () => JSON.parse(storage.get('chord-roulette:songs')),
     names: () => nodes.get('bars').children.map((card) => card.html.match(/<span class="name">([^<]+)</)[1]),
     clickBar(i, button) {
       const bars = nodes.get('bars');
@@ -689,4 +691,181 @@ test('メロディを Off にしているときの 🎹🎲 は、キーを変�
   app.node('lockChords').click();
   app.node('roll').click();
   assert.equal(app.node('toast').textContent, 'All parts locked');
+});
+
+// ---- 曲ノート ----
+const SONG_LOOP = '#m=major&k=0&c=I.maj_VIm.m_IV.maj_V.dom7&t=96&b=4';
+const sheetHtml = (app) => app.node('songs').html;
+const holderOf = (sec) => (sec === undefined ? null : { dataset: { sec: String(sec) } });
+const text = (v) => (v === undefined ? undefined : String(v));
+
+function songClick(app, act, { sec, bar, song } = {}) {
+  const btn = { dataset: { act, bar: text(bar), song: text(song) } };
+  const holder = holderOf(sec);
+  app.node('songs').click({ target: { closest: (s) => (s === '[data-act]' ? btn : s === '[data-sec]' ? holder : null) } });
+}
+
+function songType(app, field, value, { sec, bar } = {}) {
+  const holder = holderOf(sec);
+  app.node('songs').input({ target: { value, dataset: { field, bar: text(bar) }, closest: (s) => (s === '[data-sec]' ? holder : null) } });
+}
+
+function openLoop(app, hash) {
+  app.location.hash = hash;
+  app.window.hashchange();
+}
+
+test('a new song keeps the loop as its first section, and its title, names and lyrics survive reopening', () => {
+  const app = openApp(SONG_LOOP, [], { melody: seededMelody(21) });
+  assert.match(sheetHtml(app), /data-act="new"/);
+  assert.match(sheetHtml(app), /Saved in this browser only/);
+  const history = app.entries();
+  songClick(app, 'new');
+  const [song] = app.songs();
+  assert.deepEqual(song.sections, [{
+    id: 1, name: 'Verse', keyPc: 0, mode: 'major', code: hashParam(app, 'c'), bpm: 96,
+    lyrics: ['', '', '', ''], mel: hashParam(app, 'mel'),
+  }]);
+  assert.equal(app.settings().songId, song.id);
+  const html = sheetHtml(app);
+  assert.equal(html.match(/class="tune"/g).length, 4);
+  assert.deepEqual(Array.from(html.matchAll(/class="sheet-chord"[^>]*>([^<]+)</g), (m) => m[1]), app.names());
+
+  songType(app, 'title', 'My <song> "1"');
+  songType(app, 'name', 'Intro', { sec: 1 });
+  songType(app, 'lyric', 'Hello & goodbye', { sec: 1, bar: 0 });
+  songType(app, 'lyric', 'ignored', { sec: 1, bar: 9 });
+  assert.equal(sheetHtml(app), html, 'typing does not redraw the sheet');
+  const saved = app.songs()[0];
+  assert.deepEqual([saved.title, saved.sections[0].name], ['My <song> "1"', 'Intro']);
+  assert.deepEqual(saved.sections[0].lyrics, ['Hello & goodbye', '', '', '']);
+  assert.deepEqual(app.entries(), history);
+
+  const again = openApp(SONG_LOOP, [], { melody: seededMelody(21), songs: app.songs(), settings: app.settings() });
+  assert.match(sheetHtml(again), /value="My &#60;song&#62; &#34;1&#34;"/);
+  assert.match(sheetHtml(again), /value="Hello &#38; goodbye"/);
+  assert.match(sheetHtml(again), /value="Intro"/);
+  songClick(again, 'back');
+  assert.match(sheetHtml(again), /<span class="song-name">My &#60;song&#62; &#34;1&#34;<\/span>/);
+  assert.match(sheetHtml(again), /1 section\b/);
+  songClick(again, 'open', { song: 1 });
+  assert.match(sheetHtml(again), /data-sec="1"/);
+});
+
+test('sections can be added, moved, replaced and removed, and ▶ opens a section in the editor and plays it', () => {
+  const app = openApp(SONG_LOOP, [], { melody: seededMelody(22) });
+  const asked = [];
+  let answer = true;
+  app.window.confirm = (message) => { asked.push(message); return answer; };
+  const order = () => app.songs()[0].sections.map((s) => s.id);
+  songClick(app, 'new');
+  openLoop(app, '#m=minor&k=9&c=Im.m_IVm.m_Im.m_IVm.m&t=120&b=4');
+  const chorus = app.names();
+  songClick(app, 'add');
+  assert.equal(app.node('toast').textContent, 'Added: Pre-chorus');
+  songClick(app, 'up', { sec: 2 });
+  assert.deepEqual(order(), [2, 1]);
+  songClick(app, 'down', { sec: 2 });
+  songClick(app, 'down', { sec: 2 });
+  assert.deepEqual(order(), [1, 2]);
+
+  ['a', 'b', 'c', 'd'].forEach((word, bar) => songType(app, 'lyric', word, { sec: 1, bar }));
+  openLoop(app, '#m=major&k=7&c=I.maj_IV.maj&t=100&b=2');
+  answer = false;
+  songClick(app, 'replace', { sec: 1 });
+  assert.match(asked.pop(), /Lyrics after bar 2 will be removed/);
+  assert.equal(app.songs()[0].sections[0].keyPc, 0, 'cancelling keeps the section');
+  answer = true;
+  songClick(app, 'replace', { sec: 1 });
+  const verse = app.songs()[0].sections[0];
+  assert.deepEqual(
+    [verse.name, verse.keyPc, verse.code, verse.bpm, verse.lyrics, verse.mel],
+    ['Verse', 7, hashParam(app, 'c'), 100, ['a', 'b'], hashParam(app, 'mel')],
+  );
+
+  songClick(app, 'load', { sec: 2 });
+  assert.deepEqual(app.names(), chorus);
+  assert.deepEqual([hashParam(app, 'm'), hashParam(app, 'k'), hashParam(app, 't')], ['minor', '9', '120']);
+  assert.equal(app.window.ChordAudio.Player.playing, true);
+  songClick(app, 'chord', { sec: 2, bar: 1 });
+  songClick(app, 'tune', { sec: 2, bar: 1 });
+  const [chord, bar] = app.previews.slice(-2);
+  assert.deepEqual(bar.notes, chord.notes);
+  assert.deepEqual([bar.tune, bar.bpm], [tuneOf(app)[1], 120]);
+
+  answer = false;
+  songClick(app, 'remove', { sec: 2 });
+  assert.deepEqual(order(), [1, 2]);
+  answer = true;
+  songClick(app, 'remove', { sec: 2 });
+  assert.deepEqual(order(), [1]);
+  songClick(app, 'deleteSong');
+  assert.deepEqual(app.songs(), []);
+  assert.match(sheetHtml(app), /data-act="new"/);
+});
+
+test('📋 copies a chord sheet with chords before lyrics and a link that reopens each loop', async () => {
+  const eight = '#m=major&k=2&c=I.maj_VIm.m_IV.maj_V.dom7_I.maj_VIm.m_IV.maj_V.dom7&t=88&b=8';
+  const app = openApp(eight, [], { melody: seededMelody(23) });
+  songClick(app, 'new');
+  songType(app, 'title', 'Morning');
+  songType(app, 'lyric', 'Hello', { sec: 1, bar: 0 });
+  songType(app, 'lyric', 'world', { sec: 1, bar: 5 });
+  let copied = null;
+  app.window.navigator = { clipboard: { writeText: async (sheet) => { copied = sheet; } } };
+  songClick(app, 'copy');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.node('toast').textContent, 'Chord sheet copied');
+  const n = app.names();
+  const lines = copied.split('\n');
+  assert.deepEqual(lines.slice(0, 5), [
+    'Morning', '', `Verse (${T.keyLabel(2, 'major')}, 88 BPM)`,
+    `[${n[0]}]Hello [${n[1]}] [${n[2]}] [${n[3]}]`,
+    `[${n[4]}] [${n[5]}]world [${n[6]}] [${n[7]}]`,
+  ]);
+  assert.equal(lines.length, 6);
+  const reopened = openApp(lines[5], [], { melody: seededMelody(99) });
+  assert.deepEqual(reopened.names(), n);
+  assert.equal(hashParam(reopened, 't'), '88');
+  assert.deepEqual(tuneOf(reopened), tuneOf(app));
+
+  // クリップボードが使えないときは、選んでコピーできる欄に出す
+  app.window.navigator = { clipboard: { writeText: async () => { throw new Error('denied'); } } };
+  songClick(app, 'copy');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(sheetHtml(app), /<textarea class="sheet-text"[^>]*>Morning\n/);
+  app.window.navigator = {};
+  songClick(app, 'back');
+  songClick(app, 'open', { song: 1 });
+  assert.doesNotMatch(sheetHtml(app), /sheet-text/);
+  songClick(app, 'copy');
+  assert.match(sheetHtml(app), /sheet-text/);
+});
+
+test('broken saved songs are skipped, and a missing open song falls back to the list', () => {
+  assert.match(sheetHtml(openApp(PROG, [], { songs: '{not json' })), /data-act="new"/);
+  assert.doesNotMatch(sheetHtml(openApp(PROG, [], { songs: [], settings: { songId: 5 } })), /data-sec/);
+  const code = 'I.maj_VIm.m_IV.maj_V.dom7';
+  const app = openApp(PROG, [], {
+    settings: { songId: 1, settingsVersion: 2 },
+    songs: [null, 'x', { id: 'a', sections: [] }, {
+      id: 1, title: 5, at: 'soon', sections: [
+        { id: 1, mode: 'major', keyPc: 0, code: 'nope' },
+        { id: 2, name: 'Hook', mode: 'major', keyPc: 14, code, lyrics: ['la', 3], bpm: 999, mel: 'garbage' },
+        { id: 2, mode: 'major', keyPc: 0, code },
+        { id: 3, mode: 'dorian', keyPc: 0, code },
+      ],
+    }, { id: 1, sections: [] }],
+  });
+  const html = sheetHtml(app);
+  assert.equal(html.match(/data-sec="/g).length, 1);
+  assert.match(html, /value="Hook"/);
+  assert.match(html, new RegExp(`${T.keyLabel(2, 'major')} · 90`));
+  assert.doesNotMatch(html, /class="tune"/);
+  songType(app, 'lyric', 'lo', { sec: 2, bar: 1 });
+  const [song, ...rest] = app.songs();
+  assert.deepEqual(rest, []);
+  assert.deepEqual([song.id, song.title], [1, '']);
+  assert.deepEqual(song.sections, [{ id: 2, name: 'Hook', keyPc: 2, mode: 'major', code, bpm: 90, lyrics: ['la', 'lo', '', ''] }]);
+  assert.equal(app.entries().length, 1);
 });
