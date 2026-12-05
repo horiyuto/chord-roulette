@@ -5,7 +5,7 @@
   const T = typeof module !== 'undefined' && module.exports ? require('./theory.js') : global.ChordTheory;
   const mod = (n, m) => ((n % m) + m) % m;
 
-  // 1小節を8分音符8つに分ける。音は {s: 開始, l: 長さ, p: MIDI番号}
+  // 1小節を8分音符8つに分ける。音は {s: 開始, l: 長さ, p: MIDI番号}。Busy では 0.5（16分音符）刻みも使う
   const SLOTS = 8;
   const LOW = 58; // B♭3
   const HIGH = 77; // F5
@@ -46,6 +46,25 @@
         [[0, 2], [2, 1], [3, 5]],
         [[0, 1], [1, 1], [2, 1], [3, 1], [4, 4]],
         [[0, 3], [3, 5]],
+      ],
+    },
+    // 0.5 は16分音符。細かい音が続き、拍の裏から入ったり食ったりする
+    busy: {
+      body: [
+        [[0, 1], [1, 0.5], [1.5, 0.5], [2, 1], [3, 1], [4, 1], [5, 0.5], [5.5, 0.5], [6, 2]],
+        [[0, 0.5], [0.5, 0.5], [1, 1], [2, 0.5], [2.5, 1], [3.5, 0.5], [4, 1], [5, 1], [6, 1.5]],
+        [[0.5, 0.5], [1, 0.5], [1.5, 0.5], [2, 1], [3, 0.5], [3.5, 0.5], [4, 1.5], [5.5, 0.5], [6, 1], [7, 1]],
+        [[0, 1.5], [1.5, 0.5], [2, 0.5], [2.5, 0.5], [3, 1], [4, 0.5], [4.5, 0.5], [5, 0.5], [5.5, 0.5], [6, 2]],
+        [[0, 0.5], [0.5, 0.5], [1, 0.5], [1.5, 0.5], [2, 1], [3, 1], [4, 0.5], [4.5, 0.5], [5, 0.5], [5.5, 0.5], [6, 1], [7, 1]],
+        [[0, 1], [1, 1], [2, 0.5], [2.5, 0.5], [3, 0.5], [3.5, 1], [4.5, 0.5], [5, 1], [6, 0.5], [6.5, 1.5]],
+        [[1, 0.5], [1.5, 0.5], [2, 0.5], [2.5, 1], [3.5, 0.5], [4, 1], [5, 0.5], [5.5, 0.5], [6, 1], [7, 0.5], [7.5, 0.5]],
+        [[0, 1.5], [1.5, 1], [2.5, 0.5], [3, 1], [4, 1.5], [5.5, 1], [6.5, 0.5], [7, 1]],
+      ],
+      end: [
+        [[0, 0.5], [0.5, 0.5], [1, 1], [2, 0.5], [2.5, 0.5], [3, 1], [4, 4]],
+        [[0, 1], [1, 0.5], [1.5, 0.5], [2, 0.5], [2.5, 1.5], [4, 4]],
+        [[0, 0.5], [0.5, 0.5], [1, 0.5], [1.5, 0.5], [2, 2], [4, 0.5], [4.5, 0.5], [5, 3]],
+        [[0, 1], [1, 1], [2, 0.5], [2.5, 0.5], [3, 0.5], [3.5, 4.5]],
       ],
     },
   };
@@ -403,13 +422,22 @@
   }
 
   // ---- URL 共有用: 1音を「開始・長さ・高さ」の3文字で書く ----
+  // 16分音符を含む小節は先頭に ~ を付け、開始と長さを16分音符の数で書く
   const PITCH_BASE = 36;
   const PITCH_CHARS = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const FINE = '~';
+
+  function encodeBar(notes) {
+    if (!notes.length) return '-';
+    const pitch = (n) => PITCH_CHARS[n.p - PITCH_BASE];
+    if (notes.every((n) => Number.isInteger(n.s) && Number.isInteger(n.l))) {
+      return notes.map((n) => `${n.s}${n.l}${pitch(n)}`).join('');
+    }
+    return FINE + notes.map((n) => PITCH_CHARS[n.s * 2] + PITCH_CHARS[n.l * 2] + pitch(n)).join('');
+  }
 
   function encode(tune) {
-    return tune.map((notes) => (notes.length
-      ? notes.map((n) => `${n.s}${n.l}${PITCH_CHARS[n.p - PITCH_BASE]}`).join('')
-      : '-')).join('_');
+    return tune.map(encodeBar).join('_');
   }
 
   function decode(text, bars) {
@@ -422,14 +450,16 @@
         tune.push([]);
         continue;
       }
-      if (!part || part.length % 3) return null;
+      const fine = part[0] === FINE;
+      const body = fine ? part.slice(1) : part;
+      if (!body || body.length % 3) return null;
       const notes = [];
       let end = 0;
-      for (let k = 0; k < part.length; k += 3) {
-        const s = Number(part[k]);
-        const l = Number(part[k + 1]);
-        const idx = PITCH_CHARS.indexOf(part[k + 2]);
-        if (!(s >= end && l >= 1 && s + l <= SLOTS && idx >= 0)) return null;
+      for (let k = 0; k < body.length; k += 3) {
+        const s = fine ? PITCH_CHARS.indexOf(body[k]) / 2 : Number(body[k]);
+        const l = fine ? PITCH_CHARS.indexOf(body[k + 1]) / 2 : Number(body[k + 1]);
+        const idx = PITCH_CHARS.indexOf(body[k + 2]);
+        if (!(s >= end && l >= (fine ? 0.5 : 1) && s + l <= SLOTS && idx >= 0)) return null;
         notes.push({ s, l, p: PITCH_BASE + idx });
         end = s + l;
       }

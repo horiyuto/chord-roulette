@@ -511,6 +511,34 @@ test('Melody を Off にすると表示・再生・🎵を止め、Calm / Lively
   assert.deepEqual(tuneOf(app)[0], calm[0]);
 });
 
+test('Busy は16分音符の細かいメロディを作り、URLから開き直せ、重なる音名は譜面で省いて読み上げには残す', () => {
+  const app = openApp('#m=major&k=0&c=I.maj_VIm.m_IV.maj_V.dom7&t=90', [], { melody: seededMelody(7) });
+  pick(app, 'melody', 'lively');
+  const lively = tuneOf(app);
+  pick(app, 'melody', 'busy');
+  assert.equal(app.settings().melody, 'busy');
+  const busy = tuneOf(app);
+  const flat = [].concat(...busy);
+  assert.ok(flat.length > [].concat(...lively).length);
+  assert.ok(flat.some((n) => !Number.isInteger(n.s) || !Number.isInteger(n.l)));
+  assert.ok(hashParam(app, 'mel').includes('~'));
+  app.node('play').click();
+  assert.deepEqual(app.window.ChordAudio.Player.getState().melody, busy);
+  assert.deepEqual(tuneOf(openApp(app.location.hash, [], { settings: app.settings() })), busy);
+
+  app.node('bars').children.forEach((card, i) => {
+    const spoken = /aria-label="Play melody, bar \d+: ([^"]*)"/.exec(card.html)[1].split(' ');
+    assert.equal(spoken.length, busy[i].length);
+    assert.equal((card.html.match(/<rect /g) || []).length, busy[i].length);
+    const drawn = [...card.html.matchAll(/<text x="([\d.]+)" y="([\d.]+)">([^<]*)</g)]
+      .map((m) => ({ x: Number(m[1]), y: Number(m[2]), w: m[3].length * 6 + 2 }));
+    assert.ok(drawn.length >= 1 && drawn.length <= busy[i].length);
+    drawn.forEach((a, j) => drawn.slice(j + 1).forEach((b) => {
+      assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && Math.abs(a.y - b.y) < 10), `bar ${i + 1} labels overlap`);
+    }));
+  });
+});
+
 test('★を付けた履歴はそのときのメロディを保ち、付けていない履歴は今のメロディに置き換わる', () => {
   const app = openApp('#m=major&k=0&c=I.maj_VIm.m_IV.maj_V.dom7&t=90', [], { melody: seededMelody(6) });
   const starred = hashParam(app, 'mel');

@@ -22,7 +22,7 @@ function samples(count, rng) {
     const mode = n % 2 ? 'major' : 'minor';
     const bars = [2, 4, 8][n % 3];
     const keyPc = n % 12;
-    const style = n % 4 < 2 ? 'calm' : 'lively';
+    const style = ['calm', 'calm', 'lively', 'busy'][n % 4];
     const chords = T.generate({ mode, bars, color: 'mix', outside: 0.2, feel: ['smooth', 'balanced', 'random'][n % 3] }, [], []);
     out.push({ mode, keyPc, style, chords, tune: M.generate({ keyPc, mode, chords, style, rng }) });
   }
@@ -37,7 +37,8 @@ test('メロディは歌える音域・小節の中に収まり、強拍はコ�
       let end = 0;
       notes.forEach((n) => {
         assert.ok(n.p >= M.LOW && n.p <= M.HIGH, `range ${n.p}`);
-        assert.ok(n.s >= end && n.l >= 1 && n.s + n.l <= M.SLOTS, `bar ${J(notes)}`);
+        assert.ok(n.s >= end && n.l >= 0.5 && n.s + n.l <= M.SLOTS, `bar ${J(notes)}`);
+        assert.ok(Number.isInteger(n.s * 2) && Number.isInteger(n.l * 2), `16th grid ${J(n)}`);
         end = n.s + n.l;
         const pc = mod(n.p, 12);
         if (n.s === 0 || n.s === 4 || n.l >= 3) assert.ok(info.tones.includes(pc), `strong ${J(n)}`);
@@ -87,17 +88,26 @@ test('順次進行が中心で、コード外の音は隣の音へ解決し、�
   assert.ok(repeated / phrases > 0.8, `motifs ${repeated / phrases}`);
 });
 
-test('Lively は Calm より音が多い', () => {
+test('Lively は Calm より音が多く、Busy は16分音符を使って Lively よりさらに多い', () => {
   const count = (style) => {
     const rng = seeded(3);
     let notes = 0;
+    let sixteenths = 0;
     for (let n = 0; n < 200; n++) {
       const chords = T.generate({ mode: 'major', bars: 4 }, [], []);
-      notes += [].concat(...M.generate({ keyPc: 0, mode: 'major', chords, style, rng })).length;
+      const flat = [].concat(...M.generate({ keyPc: 0, mode: 'major', chords, style, rng }));
+      notes += flat.length;
+      sixteenths += flat.filter((x) => !Number.isInteger(x.s) || !Number.isInteger(x.l)).length;
     }
-    return notes;
+    return { notes, sixteenths };
   };
-  assert.ok(count('lively') > count('calm') * 1.3);
+  const calm = count('calm');
+  const lively = count('lively');
+  const busy = count('busy');
+  assert.ok(lively.notes > calm.notes * 1.3);
+  assert.ok(busy.notes > lively.notes * 1.5, `${busy.notes} vs ${lively.notes}`);
+  assert.equal(calm.sixteenths + lively.sixteenths, 0);
+  assert.ok(busy.sixteenths > busy.notes * 0.4);
 });
 
 test('固定した小節はそのまま、指定したリズムで作り直せ、同じ乱数なら同じメロディ', () => {
@@ -121,7 +131,11 @@ test('URL用の文字列に書き出して元に戻せ、壊れた文字列は�
     assert.deepEqual(M.decode(M.encode(tune), tune.length), tune);
   }
   assert.deepEqual(M.decode('04o44q_-', 2), [[{ s: 0, l: 4, p: 60 }, { s: 4, l: 4, p: 62 }], []]);
-  for (const bad of ['', '_-', '04o', '04o_-_-', '04o3_-', '05o44q_-', '09o_-', '00o_-', '04!_-', '4ao_-']) {
+  const fine = [[{ s: 0, l: 1, p: 60 }, { s: 1, l: 0.5, p: 62 }, { s: 1.5, l: 6.5, p: 64 }], [{ s: 0, l: 8, p: 60 }]];
+  assert.equal(M.encode(fine), '~02o21q3ds_08o');
+  assert.deepEqual(M.decode('~02o21q3ds_08o', 2), fine);
+  for (const bad of ['', '_-', '04o', '04o_-_-', '04o3_-', '05o44q_-', '09o_-', '00o_-', '04!_-', '4ao_-',
+    '~_-', '~00o_-', '~0ho_-', '~02o11q_-', '~0go1oq_-', '~02o!_-']) {
     assert.equal(M.decode(bad, 2), null, bad);
   }
 });
