@@ -229,9 +229,30 @@
     const root = spellRoot(fromKey, mode, chord);
     const deg = mod(root.letter - TONIC_SPELL[mode][mod(toKey, 12)][0], 7);
     const semi = mod(rootPc(fromKey, chord) - toKey, 12);
+    return chordAtDegree(mode, deg, semi, chord.q);
+  }
+
+  function chordAtDegree(mode, deg, semi, q) {
     const entry = POOLS[mode].find((candidate) => candidate.deg === deg && candidate.semi === semi
-      && [...candidate.tri, ...candidate.sev, ...candidate.ext].includes(chord.q));
-    return entry ? makeChord(entry, chord.q) : chordFromId(mode, `r${deg}-${semi}`, chord.q);
+      && [...candidate.tri, ...candidate.sev, ...candidate.ext].includes(q));
+    return entry ? makeChord(entry, q) : chordFromId(mode, `r${deg}-${semi}`, q);
+  }
+
+  const SUFFIXES = new Map(Object.entries(QUALITIES).map(([q, v]) => [v.suffix, q]));
+  for (const [alias, q] of Object.entries({ maj7: 'M7', maj9: 'M9', 'm7♭5': 'm7b5', 'm7-5': 'm7b5', madd9: 'madd9' })) {
+    SUFFIXES.set(alias, q);
+  }
+
+  function parseChordName(keyPc, mode, label) {
+    const m = /^([A-G])([♯♭]?)([^/]*)(?:\/([A-G])([♯♭]?))?$/.exec(label.trim().replace(/#/g, '♯').replace(/b/g, '♭'));
+    if (!m) return null;
+    const q = SUFFIXES.get(m[3]);
+    if (!q) return null;
+    const pc = (letter, acc) => mod(LETTER_PC[LETTERS.indexOf(letter)] + (acc === '♭' ? -1 : acc === '♯' ? 1 : 0), 12);
+    const deg = mod(LETTERS.indexOf(m[1]) - TONIC_SPELL[mode][keyPc][0], 7);
+    const chord = chordAtDegree(mode, deg, mod(pc(m[1], m[2]) - keyPc, 12), q);
+    if (m[4]) chord.bassPc = pc(m[4], m[5]);
+    return chord;
   }
 
   // ---- 進行の流れ（耳になじむつながりを出やすくする） ----
@@ -323,8 +344,6 @@
       tonic: findEntry(mode, mode === 'major' ? 'I' : 'Im'),
       entries: inKey.concat(others),
       prior: (x) => (x.diatonic ? x.w : x.w * outScale),
-      link: (a, b) => flow(mode, a, b),
-      menus: null,
       fixed: (i) => (locks && locks[i] && current && current[i] ? current[i] : null),
     };
   }
@@ -332,15 +351,13 @@
   // 前後のコードに自然につながるものを選ぶ（skipId と避けたいコードは除く）
   function pickBetween(ctx, i, prev, next, skipId) {
     const avoidId = ctx.avoid[i] && ctx.avoid[i].id;
-    const menu = ctx.menus && ctx.menus[i];
     const choices = [];
     for (const x of ctx.entries) {
       if (x.id === avoidId || x.id === skipId) continue;
-      if (menu && !menu.some((m) => m.entry === x)) continue;
       let w = ctx.prior(x);
-      if (prev) w *= ctx.link(prev, x);
+      if (prev) w *= flow(ctx.mode, prev, x);
       else if (i === 0) w *= START[ctx.mode][x.id] || 1;
-      if (next) w *= ctx.link(x, next);
+      if (next) w *= flow(ctx.mode, x, next);
       if (w > 0) choices.push({ entry: x, w });
     }
     return choices.length ? weightedPick(choices, ctx.rng).entry : null;
@@ -353,20 +370,14 @@
     return [prev || null, next || null];
   }
 
-  function chordFor(ctx, entry, i) {
-    const q = pickQuality(entry, ctx.color, ctx.rng);
-    const menu = ctx.menus && ctx.menus[i];
-    if (!menu) return makeChord(entry, q);
-    const fitting = menu.filter((m) => m.entry === entry).map((m) => m.q);
-    return makeChord(entry, fitting.includes(q) ? q : fitting[Math.floor(ctx.rng() * fitting.length)]);
+  function chordFor(ctx, entry) {
+    return makeChord(entry, pickQuality(entry, ctx.color, ctx.rng));
   }
 
   function tonicFits(ctx, i, prev, next) {
     const t = ctx.tonic;
-    const menu = ctx.menus && ctx.menus[0];
     return i === 0 && ctx.startTonic && !(ctx.avoid[0] && ctx.avoid[0].id === t.id)
-      && (!menu || menu.some((m) => m.entry === t))
-      && (!prev || ctx.link(prev, t) > 0) && (!next || ctx.link(t, next) > 0);
+      && (!prev || flow(ctx.mode, prev, t) > 0) && (!next || flow(ctx.mode, t, next) > 0);
   }
 
   // 1小節ずつ、前のコード（最後の小節は1小節目も）からの流れで選ぶ
@@ -381,7 +392,7 @@
       const [prev, next] = neighbors(ctx, out, i);
       const entry = tonicFits(ctx, i, prev, next) ? ctx.tonic : pickBetween(ctx, i, prev, next);
       if (!entry) return null;
-      out[i] = chordFor(ctx, entry, i);
+      out[i] = chordFor(ctx, entry);
     }
     return out;
   }
@@ -416,7 +427,7 @@
   }
 
   function fromTemplate(ctx, picked, vary) {
-    const out = picked.seq.map((entry, i) => ctx.fixed(i) || chordFor(ctx, entry, i));
+    const out = picked.seq.map((entry, i) => ctx.fixed(i) || chordFor(ctx, entry));
     // ときどき1か所を、前後に合う別のコードへ差し替える（8小節の繰り返しは後半を多めに）
     for (let i = 0; i < ctx.bars; i++) {
       if (ctx.fixed(i) || (i === 0 && ctx.startTonic)) continue;
@@ -425,7 +436,7 @@
       const prev = out[(i + ctx.bars - 1) % ctx.bars];
       const next = out[(i + 1) % ctx.bars];
       const entry = pickBetween(ctx, i, prev, next, out[i].id);
-      if (entry) out[i] = chordFor(ctx, entry, i);
+      if (entry) out[i] = chordFor(ctx, entry);
     }
     return out;
   }
@@ -436,11 +447,9 @@
    * options.avoid: 小節番号 -> 避けたいコード（同じコードの再提案を防ぐ）
    * options.feel: smooth / balanced（既定）/ random
    *   定番の進行や自然なつながりを出やすくしつつ、balanced ではときどき自由な組み合わせも混ぜる。
-   * options.fit(i, chord): 残すメロディへの合い具合（0〜3）。渡すと、合うコードの中から選ぶ
    */
   function generate(options, current, locks, rng) {
     rng = rng || Math.random;
-    if (typeof options.fit === 'function') return generateFitting(options, current, locks, rng);
     const feel = FEELS[options.feel] || FEELS.balanced;
     const roll = rng();
     if (roll < feel.free) return generateFree(options, current, locks, rng);
@@ -448,55 +457,6 @@
     const picked = roll < feel.free + feel.template ? pickTemplate(ctx) : null;
     return (picked ? fromTemplate(ctx, picked, feel.vary) : fillByFlow(ctx))
       || generateFree(options, current, locks, rng);
-  }
-
-  function colorQualities(entry, color) {
-    const tiers = { triad: ['tri'], seventh: ['sev'], rich: ['sev', 'ext'] }[color] || ['tri', 'sev', 'ext'];
-    const list = [].concat(...tiers.map((tier) => entry[tier] || []));
-    return list.length ? list : entry.tri;
-  }
-
-  // 小節ごとに、メロディに合うコード（候補が2つ以上残るいちばん高い合い具合まで）を並べる。
-  // 合うものがなければ空にして、その小節は今のコードのまま残す
-  function fitMenus(ctx, fit) {
-    return Array.from({ length: ctx.bars }, (_, i) => {
-      if (ctx.fixed(i)) return null;
-      const avoidId = ctx.avoid[i] && ctx.avoid[i].id;
-      const pairs = [];
-      for (const entry of ctx.entries) {
-        if (entry.id === avoidId) continue;
-        for (const q of colorQualities(entry, ctx.color)) {
-          const level = Number(fit(i, makeChord(entry, q))) || 0;
-          if (level >= 1) pairs.push({ entry, q, level });
-        }
-      }
-      for (let level = 3; level >= 1; level--) {
-        const menu = pairs.filter((x) => x.level >= level);
-        if (new Set(menu.map((x) => x.entry)).size >= 2) return menu;
-      }
-      const top = Math.max(0, ...pairs.map((x) => x.level));
-      return pairs.filter((x) => x.level === top);
-    });
-  }
-
-  // メロディを残してコードだけ選び直す。つながりの決まりで選べないときは、決まりをゆるめる
-  function generateFitting(options, current, locks, rng) {
-    const base = context(options, current, locks, rng);
-    const menus = fitMenus(base, options.fit)
-      .map((menu, i) => (menu && !menu.length && !(current && current[i]) ? null : menu));
-    const fixed = (i) => base.fixed(i) || (menus[i] && !menus[i].length && current && current[i]) || null;
-    const random = options.feel === 'random';
-    for (let n = 0; n < 6; n++) {
-      const loose = random || n >= 4;
-      const link = (a, b) => {
-        const w = flow(base.mode, a, b);
-        if (random) return w > 0 ? 1 : 0.02;
-        return loose ? Math.max(w, 0.02) : w;
-      };
-      const out = fillByFlow(Object.assign({}, base, { menus, fixed, link }));
-      if (out) return out;
-    }
-    return generateFree(options, current, locks, rng);
   }
 
   // 従来の選び方: 1小節ずつ、出やすさの重みだけでランダムに選ぶ
@@ -610,7 +570,7 @@
   }
 
   function bassNote(keyPc, chord) {
-    return 40 + mod(rootPc(keyPc, chord) - 4, 12);
+    return 40 + mod((chord.bassPc ?? rootPc(keyPc, chord)) - 4, 12);
   }
 
   // ---- URL 共有用 ----
@@ -629,7 +589,7 @@
 
   const api = {
     QUALITIES, POOLS, TAGS, MODE_LABEL, mod,
-    tonicName, keyLabel, spellRoot, rootPc, chordName, romanName, romanStem, chordToneNames,
+    tonicName, keyLabel, spellRoot, rootPc, chordName, parseChordName, romanName, romanStem, chordToneNames,
     TEMPLATES, FEELS,
     tagLabel, findEntry, chordFromId, rebaseChord, flow, generate, diatonicChords,
     voiceChord, voiceProgression, bassNote, encodeChords, decodeChords,

@@ -4,10 +4,7 @@
 
   const T = window.ChordTheory;
   const A = window.ChordAudio;
-  // 古いページ（melody.js を読み込まない HTML）でも動くよう、メロディはあるときだけ使う
-  const M = window.ChordMelody || null;
   const BAR_COUNTS = [2, 4, 8];
-  const MELODY_STYLES = ['off', 'calm', 'lively', 'busy'];
   const STORE_SETTINGS = 'chord-roulette:settings';
   const STORE_HISTORY = 'chord-roulette:history';
   const STORE_SONGS = 'chord-roulette:songs';
@@ -23,14 +20,13 @@
     bpm: 90,
     style: 'whole',
     bars: 4,
-    rhythm: 'none',
+    rhythm: 'eight',
     color: 'mix',
     outside: '0.2',
     feel: 'balanced',
-    melody: 'calm',
     startTonic: false,
     randomKey: true,
-    lockDrums: true,
+    lockDrums: false,
     settingsVersion: 2,
     minorRef: 'tonic',
     historyFilter: 'all',
@@ -41,20 +37,17 @@
   const state = Object.assign({}, defaults, storedSettings);
   if ((storedSettings.settingsVersion || 1) < 2) state.randomKey = true;
   if (!Object.hasOwn(T.FEELS, state.feel)) state.feel = defaults.feel;
-  if (!MELODY_STYLES.includes(state.melody)) state.melody = defaults.melody;
   state.chords = [];
-  state.tune = [];
-  let tuneStyle = null;
   state.bars = BAR_COUNTS.includes(Number(state.bars)) ? Number(state.bars) : 4;
   state.locks = Array.from({ length: state.bars }, () => false);
-  // メロディ・コード・ドラムの固定（大きな 🎲 で変えない）と消音。ドラムの固定だけ保存する
-  const PARTS = ['melody', 'chords', 'drums'];
-  const partLocks = { melody: false, chords: false };
-  const muted = { melody: false, chords: false, drums: false };
+  const PARTS = ['chords', 'drums'];
+  let chordsLocked = false;
+  const muted = { chords: false, drums: false };
   let undo = [];
   let saved = loadJson(STORE_HISTORY, []);
   if (!Array.isArray(saved)) saved = [];
-  let songs = loadSongs();
+  let songs;
+  let playingSection = null;
 
   function loadJson(key, fallback) {
     try {
@@ -110,52 +103,20 @@
     }, extra);
   }
 
-  // ---- メロディ ----
-  const melodyOn = () => !!M && state.melody !== 'off';
-  const melodyStyle = () => (melodyOn() ? state.melody : 'calm');
-  const barCode = (notes) => (notes || []).map((n) => `${n.s}.${n.l}.${n.p}`).join(',');
-  const tuneCode = (tune) => (M ? M.encode(tune) : '');
-
-  // keep[i] の小節はそのまま、rhythms[i] があればそのリズムで作り直す
-  function newTune(keep, rhythms) {
-    if (!M) return state.chords.map(() => []);
-    tuneStyle = melodyStyle();
-    return M.generate({
-      keyPc: state.keyPc,
-      mode: state.mode,
-      chords: state.chords,
-      style: tuneStyle,
-      current: state.tune,
-      keep: keep || [],
-      rhythms: rhythms || [],
-    });
-  }
-
-  function savedTune(code) {
-    const tune = M && code ? M.decode(code, state.chords.length) : null;
-    if (!tune) return newTune([]);
-    tuneStyle = melodyStyle();
-    return tune;
-  }
-
-  // 小節ごとに、変わる前のコードとメロディを積んでおく（このページを開いている間だけ）
+  // 小節ごとに、変わる前のコードを積んでおく（このページを開いている間だけ）
   function resetUndo() {
     undo = state.chords.map(() => []);
   }
 
   function snapshot() {
-    return { keyPc: state.keyPc, chords: state.chords, tune: state.tune };
+    return { keyPc: state.keyPc, chords: state.chords };
   }
 
   function pushUndo(before) {
     state.chords.forEach((c, i) => {
       const chord = before.chords[i];
-      if (!chord) return;
-      const tune = before.tune[i] || [];
-      const sameChord = T.chordName(state.keyPc, state.mode, c) === T.chordName(before.keyPc, state.mode, chord);
-      // メロディを隠しているときは、見えないメロディだけの変化を戻す対象にしない
-      if (sameChord && (!melodyOn() || barCode(state.tune[i]) === barCode(tune))) return;
-      undo[i] = (undo[i] || []).concat([{ keyPc: before.keyPc, chord, tune }]).slice(-UNDO_MAX);
+      if (!chord || T.chordName(state.keyPc, state.mode, c) === T.chordName(before.keyPc, state.mode, chord)) return;
+      undo[i] = (undo[i] || []).concat([{ keyPc: before.keyPc, chord }]).slice(-UNDO_MAX);
     });
   }
 
@@ -164,78 +125,34 @@
     const previous = undo[i].pop();
     state.chords = state.chords.slice();
     state.chords[i] = T.rebaseChord(previous.chord, previous.keyPc, state.keyPc, state.mode);
-    state.tune = state.tune.slice();
-    state.tune[i] = previous.tune;
     render(false, i);
   }
 
   // 大きな 🎲: 固定していないパートだけを変える
   function roll() {
-    const melodyFree = melodyOn() && !partLocks.melody;
-    const chordsFree = !partLocks.chords;
-    const drumsFree = !state.lockDrums;
-    if (!melodyFree && !chordsFree && !drumsFree) {
+    if (chordsLocked && state.lockDrums) {
       toast('All parts locked');
       return;
     }
-    if (drumsFree) shuffleDrums();
-    if (chordsFree && (melodyFree || !melodyOn())) rollAll();
-    else if (chordsFree) newChords();
-    else if (melodyFree) newMelody();
-  }
-
-  function rollAll() {
     const before = snapshot();
-    randomizeKey();
-    state.chords = T.generate(options(), state.chords, state.locks);
-    state.tune = newTune(state.locks);
+    if (!chordsLocked) {
+      randomizeKey();
+      state.chords = T.generate(options(), state.chords, state.locks);
+    }
+    if (!state.lockDrums) shuffleDrums();
     pushUndo(before);
     render(true);
   }
 
-  // メロディを残して、固定していない小節のコードだけを、そのメロディに合うものへ変える（キーはそのまま）
   function newChords() {
-    const free = state.locks.map((locked, i) => (locked ? -1 : i)).filter((i) => i >= 0);
-    if (!free.length) {
+    if (state.locks.every(Boolean)) {
       toast('All bars locked');
       return;
     }
     const before = snapshot();
-    if (!melodyOn()) {
-      state.chords = T.generate(options(), state.chords, state.locks);
-      state.tune = newTune(state.locks);
-      pushUndo(before);
-      render(false, 'chords');
-      return;
-    }
-    const name = (c) => T.chordName(state.keyPc, state.mode, c);
-    const avoid = {};
-    free.forEach((i) => { if (i > 0 || !state.startTonic) avoid[i] = state.chords[i]; });
-    let best = null;
-    let changed = 0;
-    for (let n = 0; n < 8 && changed < free.length; n++) {
-      const chords = T.generate(options({ avoid, fit: M.fitLevel ? fitToTune : undefined }), state.chords, state.locks);
-      const count = free.filter((i) => name(chords[i]) !== name(state.chords[i])).length;
-      if (count > changed) {
-        best = chords;
-        changed = count;
-      }
-    }
-    if (!best) {
-      toast('No other chords fit');
-      return;
-    }
-    state.chords = best;
+    state.chords = T.generate(options(), state.chords, state.locks);
     pushUndo(before);
-    render(false, 'chords');
-  }
-
-  // i 小節目のメロディに chord がどれだけ合うか（0〜3）
-  function fitToTune(i, chord) {
-    const bars = state.chords.length;
-    const end = i === bars - 1 || (bars === 8 && i === 3);
-    const after = state.tune[(i + 1) % bars];
-    return M.fitLevel(state.keyPc, state.mode, chord, state.tune[i], end, after && after.length ? after[0].p : null);
+    render(true);
   }
 
   // ドラムのパターンだけを別のものへ（Style やコードは変えない）
@@ -246,11 +163,12 @@
     state.rhythm = values[Math.floor(Math.random() * values.length)];
     select.value = state.rhythm;
     renderTouchPicker('rhythm');
-    saveSettings();
   }
 
   function newDrums() {
     shuffleDrums();
+    updateHash();
+    saveSettings();
     const option = Array.from($('rhythm').options).find((o) => o.value === state.rhythm);
     if (option) toast(`🥁 ${option.textContent}`);
   }
@@ -260,7 +178,7 @@
       state.lockDrums = !state.lockDrums;
       saveSettings();
     } else {
-      partLocks[part] = !partLocks[part];
+      chordsLocked = !chordsLocked;
     }
     renderParts();
   }
@@ -275,18 +193,8 @@
     state.locks = Array.from({ length: state.bars }, () => false);
     randomizeKey();
     state.chords = T.generate(options(), [], []);
-    state.tune = newTune([]);
     resetUndo();
     render(true);
-  }
-
-  // 固定していない小節のメロディだけを作り直す（コードはそのまま）
-  function newMelody() {
-    if (!melodyOn()) return;
-    const before = snapshot();
-    state.tune = newTune(state.locks);
-    pushUndo(before);
-    render(false, 'tune');
   }
 
   function randomizeKey() {
@@ -297,7 +205,6 @@
     state.chords = state.chords.map((chord, i) => state.locks[i]
       ? T.rebaseChord(chord, state.keyPc, keyPc, state.mode)
       : chord);
-    if (M) state.tune = M.transpose(state.tune, keyPc - state.keyPc, state.locks);
     state.keyPc = keyPc;
   }
 
@@ -305,32 +212,24 @@
     const locks = state.locks.map((_, j) => j !== i);
     const before = snapshot();
     state.chords = T.generate(options({ startTonic: false, avoid: { [i]: state.chords[i] } }), state.chords, locks);
-    state.tune = newTune(locks, { [i]: M && M.rhythmOf(state.tune[i]) });
     pushUndo(before);
     render(false, i);
   }
 
   // ---- 履歴 ----
   function currentEntry() {
-    const entry = { keyPc: state.keyPc, mode: state.mode, bars: state.bars, code: T.encodeChords(state.chords) };
-    if (M) entry.mel = tuneCode(state.tune);
-    return entry;
+    return { keyPc: state.keyPc, mode: state.mode, bars: state.bars, code: T.encodeChords(state.chords) };
   }
 
   function sameEntry(a, b) {
     return a.keyPc === b.keyPc && a.mode === b.mode && (a.bars || 4) === (b.bars || 4) && a.code === b.code;
   }
 
-  // 同じコードの履歴は、メロディも同じものを優先する。★を付けていない履歴は今のメロディに置き換え、
-  // ★付きでメロディが違うときは別の履歴として残す
   function rememberCurrent() {
     const cur = currentEntry();
-    const same = (h) => sameEntry(h, cur);
-    const found = saved.find((h) => same(h) && (!h.mel || h.mel === cur.mel))
-      || saved.find((h) => same(h) && !h.fav);
-    if (found && found === saved[0] && (!cur.mel || found.mel === cur.mel)) return;
+    if (saved.length && sameEntry(saved[0], cur)) return;
+    const found = saved.find((h) => sameEntry(h, cur));
     if (found) {
-      if (cur.mel) found.mel = cur.mel;
       saved = [found].concat(saved.filter((h) => h !== found));
     } else {
       saved.unshift(Object.assign(cur, { fav: false, at: Date.now() }));
@@ -348,7 +247,6 @@
     state.bars = chords.length;
     state.chords = chords;
     state.locks = Array.from({ length: state.bars }, () => false);
-    state.tune = savedTune(h.mel);
     resetUndo();
     render(true);
   }
@@ -415,7 +313,6 @@
     renderSeg('color', state.color);
     renderSeg('outside', state.outside);
     renderSeg('feel', state.feel);
-    if ($('melody')) renderSeg('melody', state.melody);
     renderParts();
     renderSeg('minorRef', state.minorRef);
     renderSeg('historyFilter', state.historyFilter);
@@ -427,62 +324,25 @@
     ['key', 'style', 'rhythm'].forEach(renderTouchPicker);
   }
 
-  const PART_NAMES = { melody: 'Melody', chords: 'Chords', drums: 'Drums' };
   const cap = (part) => part[0].toUpperCase() + part.slice(1);
 
   // 古いページ（パートの欄がない HTML）では何もしない
   function renderParts() {
-    if ($('newMelody')) $('newMelody').hidden = !melodyOn();
-    if ($('melodyPart')) $('melodyPart').hidden = !melodyOn();
     PARTS.forEach((part) => {
-      const name = PART_NAMES[part];
       const lock = $(`lock${cap(part)}`);
       if (lock) {
-        const locked = part === 'drums' ? state.lockDrums : partLocks[part];
+        const locked = part === 'drums' ? state.lockDrums : chordsLocked;
         lock.setAttribute('aria-pressed', String(locked));
         lock.textContent = locked ? '🔒' : '🔓';
-        lock.title = `${locked ? 'Unlock' : 'Lock'} ${name.toLowerCase()} (keep on shuffle)`;
+        lock.title = `${locked ? 'Unlock' : 'Lock'} ${part} (keep on shuffle)`;
       }
       const mute = $(`mute${cap(part)}`);
       if (mute) {
         mute.setAttribute('aria-pressed', String(muted[part]));
         mute.textContent = muted[part] ? '🔇' : '🔊';
-        mute.title = `${muted[part] ? 'Unmute' : 'Mute'} ${name.toLowerCase()}`;
+        mute.title = `${muted[part] ? 'Unmute' : 'Mute'} ${part}`;
       }
     });
-  }
-
-  // 1小節のメロディを、8分音符の目盛りに音の高さと音名を並べた小さな譜面にする。
-  // 16分音符が続いて音名が重なるときは、重なる音名だけ省く（読み上げ用の名前には全部残す）
-  function tuneSvg(notes, labels, lo, hi) {
-    const slot = 20;
-    const top = 16;
-    const bottom = 60;
-    const y = (p) => top + ((hi - p) / (hi - lo)) * (bottom - top);
-    const lines = [2, 4, 6].map((s) => `<line x1="${s * slot}" y1="2" x2="${s * slot}" y2="62"/>`).join('');
-    const shown = [];
-    const marks = notes.map((n, k) => {
-      const x = n.s * slot;
-      const ny = y(n.p);
-      const box = { x: x + 2, y: ny - 3, w: labels[k].length * 6 + 2 };
-      const clash = shown.some((b) => box.x < b.x + b.w && b.x < box.x + box.w && Math.abs(box.y - b.y) < 10);
-      if (!clash) shown.push(box);
-      return `<rect x="${x + 1}" y="${ny.toFixed(1)}" width="${n.l * slot - 2}" height="4" rx="2"/>`
-        + (clash ? '' : `<text x="${box.x}" y="${box.y.toFixed(1)}">${labels[k]}</text>`);
-    }).join('');
-    return `<svg viewBox="0 0 160 64" aria-hidden="true" focusable="false">${lines}${marks}</svg>`;
-  }
-
-  function tuneRange(tune = state.tune) {
-    const ps = [].concat(...tune).map((n) => n.p);
-    let lo = ps.length ? Math.min(...ps) - 1 : 60;
-    let hi = ps.length ? Math.max(...ps) + 1 : 72;
-    const extra = 14 - (hi - lo);
-    if (extra > 0) {
-      lo -= Math.floor(extra / 2);
-      hi += Math.ceil(extra / 2);
-    }
-    return [lo, hi];
   }
 
   function renderBars(changedIndex) {
@@ -490,24 +350,15 @@
     box.dataset.count = String(state.chords.length);
     const ns = names(state.chords);
     const rs = romans(state.chords);
-    const showTune = melodyOn();
-    const [lo, hi] = showTune ? tuneRange() : [0, 1];
     box.innerHTML = '';
     state.chords.forEach((c, i) => {
       const card = document.createElement('article');
       card.className = 'bar';
       if (state.locks[i]) card.classList.add('locked');
       if (changedIndex === 'all' || changedIndex === i) card.classList.add('fresh');
-      if (changedIndex === 'tune' && !state.locks[i]) card.classList.add('fresh-tune');
-      if (changedIndex === 'chords' && !state.locks[i]) card.classList.add('fresh-chord');
       card.dataset.i = i;
       const n = i + 1;
       const canUndo = !!(undo[i] && undo[i].length);
-      const notes = state.tune[i] || [];
-      const labels = showTune ? M.noteNames(state.keyPc, state.mode, c, notes) : [];
-      const tune = showTune
-        ? `<button type="button" class="tune" title="Play melody" aria-label="Play melody, bar ${n}: ${labels.join(' ') || 'rest'}">${tuneSvg(notes, labels, lo, hi)}</button>`
-        : '';
       card.innerHTML = `
         <div class="bar-head">
           <span class="bar-no">${n}</span>
@@ -521,7 +372,7 @@
           <span class="name">${ns[i]}</span>
           <span class="roman">${rs[i]}</span>
         </button>
-        <div class="tag tag-${c.tag}">${T.tagLabel(c, state.mode, state.minorRef)}</div>${tune}`;
+        <div class="tag tag-${c.tag}">${T.tagLabel(c, state.mode, state.minorRef)}</div>`;
       box.appendChild(card);
     });
   }
@@ -584,39 +435,62 @@
       c: e.code,
       t: String(e.bpm),
       b: String(e.bars),
+      style: e.style,
+      rhythm: e.rhythm,
     });
-    if (e.mel != null) p.set('mel', e.mel);
     return p.toString();
   }
 
   function updateHash() {
-    window.history.replaceState(null, '', `#${hashFor(Object.assign(currentEntry(), { bpm: state.bpm }))}`);
+    window.history.replaceState(null, '', `#${hashFor({ ...currentEntry(), ...backingSettings() })}`);
   }
 
-  // ---- 曲ノート: ループをセクションとして曲にまとめ、小節ごとに歌詞を付ける（このブラウザにだけ保存）----
+  // ---- 歌詞とコード譜 ----
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const nextId = (list) => list.reduce((max, x) => Math.max(max, x.id), 0) + 1;
   const openSong = () => songs.find((s) => s.id === state.songId) || null;
   const sectionName = (sec, k) => sec.name || `Section ${k + 1}`;
   const ask = (message) => typeof window.confirm !== 'function' || window.confirm(message);
+  const chordMark = /\[([^\[\]\r\n]+)\]/g;
+
+  function optionOr(id, value, fallback) {
+    return Array.from($(id).options).some((o) => o.value === value) ? value : fallback;
+  }
+
+  function chartFromLoop(chordNames, lyrics = []) {
+    return chordNames.map((name, i) => (i ? (i % 4 ? ' ' : '\n') : '')
+      + `[${name}]` + (typeof lyrics[i] === 'string' ? lyrics[i] : '')).join('');
+  }
+
+  function chartChords(sec) {
+    return Array.from(sec.chart.matchAll(chordMark), ([, label]) => T.parseChordName(sec.keyPc, sec.mode, label));
+  }
+
+  function builderEntry(sec, chords) {
+    if (!BAR_COUNTS.includes(chords.length) || !chords.every((c) => c && c.bassPc == null)) return null;
+    return { ...sec, code: T.encodeChords(chords), bars: chords.length };
+  }
 
   function cleanSection(x) {
     if (!x || typeof x !== 'object' || !Number.isInteger(x.id) || !Number.isInteger(x.keyPc)) return null;
-    if ((x.mode !== 'major' && x.mode !== 'minor') || typeof x.code !== 'string') return null;
-    const chords = T.decodeChords(x.mode, x.code);
-    if (!chords || !BAR_COUNTS.includes(chords.length)) return null;
-    const lyrics = Array.isArray(x.lyrics) ? x.lyrics : [];
-    const sec = {
+    if (x.mode !== 'major' && x.mode !== 'minor') return null;
+    const keyPc = T.mod(x.keyPc, 12);
+    let chart = x.chart;
+    if (typeof chart !== 'string') {
+      const chords = typeof x.code === 'string' && T.decodeChords(x.mode, x.code);
+      if (!chords || !BAR_COUNTS.includes(chords.length)) return null;
+      chart = chartFromLoop(chords.map((c) => T.chordName(keyPc, x.mode, c)), Array.isArray(x.lyrics) ? x.lyrics : []);
+    }
+    return {
       id: x.id,
       name: typeof x.name === 'string' ? x.name : '',
-      keyPc: T.mod(x.keyPc, 12),
+      keyPc,
       mode: x.mode,
-      code: x.code,
+      chart,
       bpm: Number(x.bpm) >= 50 && Number(x.bpm) <= 180 ? Math.round(Number(x.bpm)) : defaults.bpm,
-      lyrics: chords.map((_, i) => (typeof lyrics[i] === 'string' ? lyrics[i] : '')),
+      style: optionOr('style', x.style, optionOr('style', state.style, defaults.style)),
+      rhythm: optionOr('rhythm', x.rhythm, optionOr('rhythm', state.rhythm, defaults.rhythm)),
     };
-    if (typeof x.mel === 'string' && (!M || M.decode(x.mel, chords.length))) sec.mel = x.mel;
-    return sec;
   }
 
   function cleanSong(x) {
@@ -638,39 +512,30 @@
 
   function saveSongs(song) {
     if (song) song.at = Date.now();
-    if (!saveJson(STORE_SONGS, songs)) toast("Couldn't save in this browser");
+    const saved = saveJson(STORE_SONGS, songs);
+    if (!saved) toast("Couldn't save in this browser");
+    return saved;
   }
 
-  // 今のループ（メロディを出しているときはメロディも）をセクションの中身にする。歌詞は小節数に合わせて残す
-  function loopForSection(lyrics) {
-    const e = currentEntry();
-    const sec = { keyPc: e.keyPc, mode: e.mode, code: e.code, bpm: state.bpm };
-    sec.lyrics = state.chords.map((_, i) => (lyrics && lyrics[i]) || '');
-    if (melodyOn()) sec.mel = e.mel;
-    return sec;
+  function backingSettings() {
+    const { keyPc, mode, bpm, style, rhythm } = state;
+    return { keyPc, mode, bpm, style, rhythm };
   }
 
-  function addSection(song) {
+  function addSection(song, chart) {
     const n = song.sections.length;
-    const sec = Object.assign({ id: nextId(song.sections), name: SECTION_NAMES[n] || `Section ${n + 1}` }, loopForSection());
+    const sec = { id: nextId(song.sections), name: SECTION_NAMES[n] || `Section ${n + 1}`, ...backingSettings(), chart };
     song.sections.push(sec);
     return sec;
-  }
-
-  function sectionVoices(sec, i) {
-    const chords = T.decodeChords(sec.mode, sec.code);
-    return [T.voiceProgression(sec.keyPc, chords, true)[i], T.bassNote(sec.keyPc, chords[i])];
   }
 
   function sheetText(song) {
     const base = String(location.href || '').split('#')[0];
     const lines = [song.title || 'Untitled'];
     song.sections.forEach((sec, k) => {
-      const chords = T.decodeChords(sec.mode, sec.code);
-      const cells = chords.map((c, i) => `[${T.chordName(sec.keyPc, sec.mode, c)}]${sec.lyrics[i]}`);
-      lines.push('', `${sectionName(sec, k)} (${T.keyLabel(sec.keyPc, sec.mode)}, ${sec.bpm} BPM)`);
-      for (let i = 0; i < cells.length; i += 4) lines.push(cells.slice(i, i + 4).join(' '));
-      lines.push(`${base}#${hashFor(Object.assign({ bars: chords.length }, sec))}`);
+      lines.push('', `${sectionName(sec, k)} (${T.keyLabel(sec.keyPc, sec.mode)}, ${sec.bpm} BPM)`, sec.chart);
+      const entry = builderEntry(sec, chartChords(sec));
+      if (entry) lines.push(`${base}#${hashFor(entry)}`);
     });
     return lines.join('\n');
   }
@@ -700,39 +565,47 @@
     }).join('');
     return `<button type="button" class="btn primary" data-act="new" title="Start a songwriting note">＋ New song</button>
       ${items ? `<ol class="song-list">${items}</ol>` : ''}
-      ${items ? '' : '<p class="song-empty">Start a song, add chord loops, and write lyrics under each bar.</p>'}
+      ${items ? '' : '<p class="song-empty">Start with your lyrics, or add a loop from above.</p>'}
       <p class="note">Saved in this browser only.</p>`;
   }
 
-  function sectionHtml(sec, k, count) {
-    const chords = T.decodeChords(sec.mode, sec.code);
-    const tune = M && sec.mel ? M.decode(sec.mel, chords.length) : null;
-    const [lo, hi] = tune ? tuneRange(tune) : [0, 1];
+  function chartHtml(chart) {
+    if (!chart) return '<p class="chart-empty">Your chord sheet will appear here.</p>';
+    return chart.split('\n').map((line) => {
+      const parts = line.split(chordMark);
+      const cell = (label, lyric) => `<span class="chart-cell">${label
+        ? `<button type="button" class="sheet-chord" data-act="chord" data-label="${esc(label)}" title="Preview ${esc(label)}">${esc(label)}</button>`
+        : ''}<span class="chart-lyric">${esc(lyric)}</span></span>`;
+      let row = parts[0] ? cell('', parts[0]) : '';
+      for (let i = 1; i < parts.length; i += 2) row += cell(parts[i], parts[i + 1]);
+      return `<div class="chart-line">${row}</div>`;
+    }).join('');
+  }
+
+  function sectionHtml(sec, k, count, editing) {
     const name = esc(sectionName(sec, k));
     const tool = (act, symbol, title, off) => `<button type="button" class="icon" data-act="${act}" title="${title}" aria-label="${title}: ${name}"${off ? ' disabled' : ''}>${symbol}</button>`;
-    const bars = chords.map((c, i) => {
-      const labels = tune ? M.noteNames(sec.keyPc, sec.mode, c, tune[i]) : [];
-      const staff = tune
-        ? `<button type="button" class="tune" data-act="tune" data-bar="${i}" title="Play melody" aria-label="Play melody, bar ${i + 1}: ${labels.join(' ') || 'rest'}">${tuneSvg(tune[i], labels, lo, hi)}</button>`
-        : '';
-      return `<div class="sheet-bar">
-          <button type="button" class="sheet-chord" data-act="chord" data-bar="${i}" title="Preview chord">${T.chordName(sec.keyPc, sec.mode, c)}</button>
-          <input type="text" class="lyric" data-field="lyric" data-bar="${i}" value="${esc(sec.lyrics[i])}"${i ? '' : ' placeholder="Lyrics"'} aria-label="Lyrics, bar ${i + 1}" maxlength="200" autocomplete="off">
-          ${staff}
-        </div>`;
-    }).join('');
+    const common = T.diatonicChords(sec.mode, 'triad').map((c) => T.chordName(sec.keyPc, sec.mode, c));
+    const buttons = common.map((label) => `<button type="button" class="btn small" data-act="insert" data-label="${label}" aria-label="Insert ${label}">${label}</button>`).join('');
+    const active = playingSection === sec;
     return `<section class="sheet" data-sec="${sec.id}">
         <div class="sheet-head">
           <input type="text" class="sec-name" data-field="name" value="${esc(sec.name)}" placeholder="Section ${k + 1}" aria-label="Section name" maxlength="40" autocomplete="off">
-          <span class="sec-key">${T.keyLabel(sec.keyPc, sec.mode)} · ${sec.bpm}</span>
-          <span class="tools">${tool('load', '▶', 'Open and play')}${tool('replace', '📥', 'Replace with current loop')}${tool('up', '↑', 'Move up', k === 0)}${tool('down', '↓', 'Move down', k === count - 1)}${tool('remove', '✕', 'Remove section')}</span>
+          <span class="sec-key">${T.keyLabel(sec.keyPc, sec.mode)} · ${sec.bpm} BPM</span>
+          <span class="tools">${tool('load', active ? '■' : '▶', active ? 'Stop section' : 'Play section')}${tool('replace', '📥', 'Replace chords with current loop')}${tool('up', '↑', 'Move up', k === 0)}${tool('down', '↓', 'Move down', k === count - 1)}${tool('remove', '✕', 'Remove section')}</span>
         </div>
-        <div class="sheet-bars" data-count="${chords.length}">${bars}</div>
+        <details class="chart-editor"${editing ? ' open' : ''}><summary>Edit lyrics &amp; chords</summary>
+          <p class="note">Place the cursor where a chord changes, then choose a chord or type it in brackets.</p>
+          <div class="chord-palette" role="group" aria-label="Insert a chord">${buttons}</div>
+          <textarea class="chart-source" data-field="chart" aria-label="Lyrics and chords: ${name}" rows="3" placeholder="[C]Lyrics [Am]go here">
+${esc(sec.chart)}</textarea>
+        </details>
+        <div class="chart-preview" aria-label="Chord sheet preview">${chartHtml(sec.chart)}</div>
       </section>`;
   }
 
-  function songHtml(song, text) {
-    const sections = song.sections.map((sec, k) => sectionHtml(sec, k, song.sections.length)).join('');
+  function songHtml(song, text, editId) {
+    const sections = song.sections.map((sec, k) => sectionHtml(sec, k, song.sections.length, editId === sec.id)).join('');
     return `<div class="song-head">
         <button type="button" class="icon" data-act="back" title="All songs" aria-label="All songs">←</button>
         <input type="text" class="song-title" data-field="title" value="${esc(song.title)}" placeholder="Untitled" aria-label="Song title" maxlength="80" autocomplete="off">
@@ -741,27 +614,27 @@
       </div>
       ${text ? `<textarea class="sheet-text" readonly rows="8" aria-label="Chord sheet">${esc(text)}</textarea>` : ''}
       ${sections}
-      ${sections ? '' : '<p class="song-empty">Add a loop to create your first section. Lyrics can go under each chord.</p>'}
-      <button type="button" class="btn primary" data-act="build" title="Create a loop for this song">＋ Add loop</button>`;
+      <div class="song-actions"><button type="button" class="btn" data-act="blank">＋ Blank section</button>
+        <button type="button" class="btn" data-act="build">Find a backing loop</button></div>`;
   }
 
-  function renderSongs(text) {
+  function renderSongs(text, editId) {
     const box = $('songs');
     if (!box) return;
     const song = openSong();
-    box.innerHTML = song ? songHtml(song, text) : songListHtml();
+    box.innerHTML = song ? songHtml(song, text, editId) : songListHtml();
   }
 
-  function openSongView(id) {
+  function openSongView(id, editId) {
+    if (playingSection && id !== state.songId) togglePlay();
     state.songId = id;
     saveSettings();
-    renderSongs();
+    renderSongs(null, editId);
   }
 
   function showLoopBuilder() {
     const builder = $('loopBuilder');
     if (!builder) return;
-    builder.open = true;
     if (builder.scrollIntoView) builder.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -771,28 +644,31 @@
       target = { id: nextId(songs), title: '', at: 0, sections: [] };
       songs.push(target);
     }
-    const sec = addSection(target);
-    saveSongs(target);
-    openSongView(target.id);
-    const builder = $('loopBuilder');
-    if (builder) builder.open = false;
+    const sec = addSection(target, chartFromLoop(names(state.chords)));
+    const stored = saveSongs(target);
+    openSongView(target.id, sec.id);
     const workspace = $('songs');
     if (workspace && workspace.scrollIntoView) workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    toast(`Added: ${sec.name}`);
+    if (stored) toast(`Added: ${sec.name}`);
   }
 
   function songAction(act, btn, song, sec) {
     if (act === 'new') {
       const fresh = { id: nextId(songs), title: '', at: 0, sections: [] };
       songs.push(fresh);
+      const verse = addSection(fresh, '');
       saveSongs(fresh);
-      openSongView(fresh.id);
+      openSongView(fresh.id, verse.id);
     } else if (act === 'open') {
       openSongView(Number(btn.dataset.song));
     } else if (act === 'back') {
       openSongView(0);
     } else if (!song) {
       /* 曲を開いていないときは、以下の操作はしない */
+    } else if (act === 'blank') {
+      const section = addSection(song, '');
+      saveSongs(song);
+      renderSongs(null, section.id);
     } else if (act === 'build') {
       showLoopBuilder();
     } else if (act === 'copy') {
@@ -809,28 +685,55 @@
 
   function sectionAction(act, btn, song, sec) {
     const k = song.sections.indexOf(sec);
-    const bar = Number(btn.dataset.bar);
     if (act === 'chord') {
-      A.preview(...sectionVoices(sec, bar));
+      const c = T.parseChordName(sec.keyPc, sec.mode, btn.dataset.label);
+      if (!c) return toast(`No preview for ${btn.dataset.label}`);
+      A.preview(T.voiceChord(T.rootPc(sec.keyPc, c), T.QUALITIES[c.q].iv, null, true), T.bassNote(sec.keyPc, c));
       return;
     }
-    if (act === 'tune') {
-      if (A.previewBar && sec.mel) A.previewBar(...sectionVoices(sec, bar), M.decode(sec.mel, sec.lyrics.length)[bar], sec.bpm);
+    if (act === 'insert') {
+      const area = btn.closest('[data-sec]').querySelector('.chart-source');
+      area.setRangeText(`[${btn.dataset.label}]`, area.selectionStart, area.selectionStart, 'end');
+      area.focus();
+      area.dispatchEvent(new Event('input', { bubbles: true }));
       return;
     }
     if (act === 'load') {
-      state.bpm = sec.bpm;
-      loadEntry(sec);
-      if (!A.Player.playing) togglePlay();
-      toast(sectionName(sec, k));
+      if (playingSection === sec) return togglePlay();
+      const chords = chartChords(sec);
+      if (!chords.length) return toast('Add a chord in brackets to play this section');
+      if (!chords.every(Boolean)) return toast('This sheet contains a chord that cannot be played');
+      if (A.Player.playing) togglePlay();
+      const entry = builderEntry(sec, chords);
+      if (entry) {
+        state.bpm = sec.bpm;
+        state.rhythm = sec.rhythm;
+        state.style = sec.style;
+        loadEntry(entry);
+      }
+      const backing = entry ? null : {
+        bpm: sec.bpm, style: sec.style, rhythm: sec.rhythm,
+        voicings: T.voiceProgression(sec.keyPc, chords, true), bass: chords.map((c) => T.bassNote(sec.keyPc, c)),
+      };
+      playingSection = sec;
+      A.Player.start(entry ? playState : () => backing, (i) => {
+        if (entry) highlight(i);
+        if (playingSection) highlightSection(playingSection, i);
+      });
+      renderPlayback();
       return;
     }
     if (act === 'replace') {
-      const lost = sec.lyrics.slice(state.bars).some((l) => l.trim());
-      if (!ask(`Replace ${sectionName(sec, k)} with the current loop?${lost ? ` Lyrics after bar ${state.bars} will be removed.` : ''}`)) return;
-      const next = loopForSection(sec.lyrics);
-      delete sec.mel;
-      Object.assign(sec, next);
+      if (!ask(`Replace the chords in ${sectionName(sec, k)} with the current loop? Your lyrics will stay.`)) return;
+      if (playingSection === sec) togglePlay();
+      const labels = names(state.chords);
+      let i = 0;
+      sec.chart = sec.chart.replace(chordMark, () => i < labels.length ? `[${labels[i++]}]` : '');
+      if (i < labels.length) {
+        const rest = chartFromLoop(labels.slice(i));
+        sec.chart = i ? `${sec.chart}\n${rest}` : rest + sec.chart;
+      }
+      Object.assign(sec, backingSettings());
     } else if (act === 'up' || act === 'down') {
       const to = act === 'up' ? k - 1 : k + 1;
       if (to < 0 || to >= song.sections.length) return;
@@ -838,6 +741,7 @@
       song.sections.splice(to, 0, sec);
     } else if (act === 'remove') {
       if (!ask(`Remove ${sectionName(sec, k)}?`)) return;
+      if (playingSection === sec) togglePlay();
       song.sections.splice(k, 1);
     } else {
       return;
@@ -869,11 +773,13 @@
       } else {
         const holder = el.closest('[data-sec]');
         const sec = holder && song.sections.find((s) => s.id === Number(holder.dataset.sec));
-        const bar = Number(el.dataset.bar);
         if (!sec) return;
         if (field === 'name') sec.name = value;
-        else if (field === 'lyric' && Number.isInteger(bar) && bar >= 0 && bar < sec.lyrics.length) sec.lyrics[bar] = value;
-        else return;
+        else if (field === 'chart') {
+          if (playingSection === sec && String(sec.chart.match(chordMark)) !== String(value.match(chordMark))) togglePlay();
+          sec.chart = value;
+          holder.querySelector('.chart-preview').innerHTML = chartHtml(value);
+        } else return;
       }
       saveSongs(song);
     });
@@ -887,6 +793,7 @@
     // 別のタブで曲を編集したら読み直す
     window.addEventListener('storage', (e) => {
       if (e.key !== STORE_SONGS) return;
+      if (playingSection) togglePlay();
       songs = loadSongs();
       renderSongs();
     });
@@ -906,7 +813,6 @@
   function playState() {
     return {
       bpm: state.bpm, style: state.style, rhythm: state.rhythm, voicings: voicings(), bass: basses(),
-      melody: melodyOn() ? state.tune : null,
     };
   }
 
@@ -916,19 +822,37 @@
     });
   }
 
+  function highlightSection(sec, bar) {
+    document.querySelectorAll(`[data-sec="${sec.id}"] .sheet-chord`).forEach((el, i) => {
+      el.classList.toggle('now', i === bar);
+    });
+  }
+
   function togglePlay() {
     if (A.Player.playing) {
       A.Player.stop();
+      if (playingSection) highlightSection(playingSection, -1);
+      playingSection = null;
       highlight(-1);
     } else {
       A.Player.start(playState, highlight);
     }
+    renderPlayback();
+  }
+
+  function renderPlayback() {
     const play = $('play');
     const action = A.Player.playing ? 'Stop' : 'Play';
     play.textContent = A.Player.playing ? '■' : '▶';
     play.setAttribute('aria-label', action);
     play.title = `${action} (Space)`;
     play.classList.toggle('playing', A.Player.playing);
+    document.querySelectorAll('#songs [data-act="load"]').forEach((btn) => {
+      const active = playingSection && Number(btn.closest('[data-sec]').dataset.sec) === playingSection.id;
+      btn.textContent = active ? '■' : '▶';
+      btn.title = active ? 'Stop section' : 'Play section';
+      btn.setAttribute('aria-label', `${btn.title}: ${btn.closest('[data-sec]').querySelector('.sec-name').value}`);
+    });
   }
 
   let toastTimer = null;
@@ -971,7 +895,6 @@
   function bind() {
     $('roll').addEventListener('click', roll);
     $('play').addEventListener('click', togglePlay);
-    if ($('newMelody')) $('newMelody').addEventListener('click', newMelody);
     if ($('newChords')) $('newChords').addEventListener('click', newChords);
     if ($('newDrums')) $('newDrums').addEventListener('click', newDrums);
     PARTS.forEach((part) => {
@@ -1011,25 +934,13 @@
       bindPicker(id, (value) => {
         state[id] = value;
         renderTouchPicker(id);
+        updateHash();
         saveSettings();
       });
     }
     bindSeg('color', (v) => { state.color = v; renderSeg('color', v); renderDiatonic(); saveSettings(); });
     bindSeg('outside', (v) => { state.outside = v; renderSeg('outside', v); saveSettings(); });
     bindSeg('feel', (v) => { state.feel = v; renderSeg('feel', v); saveSettings(); });
-    // Off にしてもメロディは残し、表示と再生だけ止める。Calm / Lively / Busy を切り替えたときは作り直す
-    if ($('melody')) {
-      bindSeg('melody', (v) => {
-        if (!MELODY_STYLES.includes(v) || v === state.melody) return;
-        state.melody = v;
-        if (v !== 'off' && M && tuneStyle !== v) {
-          const before = snapshot();
-          state.tune = newTune(state.locks);
-          pushUndo(before);
-        }
-        render(false, v === 'off' ? null : 'tune');
-      });
-    }
     bindSeg('minorRef', (v) => { state.minorRef = v; render(false, null); });
     bindSeg('historyFilter', (v) => { state.historyFilter = v; renderSeg('historyFilter', v); renderHistory(); saveSettings(); });
 
@@ -1044,7 +955,6 @@
       if (e.target.closest('.lock')) toggleLock(i);
       else if (e.target.closest('.undo')) undoOne(i);
       else if (e.target.closest('.reroll')) rerollOne(i);
-      else if (e.target.closest('.tune')) { if (A.previewBar) A.previewBar(voicings()[i], basses()[i], state.tune[i], state.bpm); }
       else if (e.target.closest('.chord')) A.preview(voicings()[i], basses()[i]);
     });
 
@@ -1078,9 +988,6 @@
       } else if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         roll();
-      } else if (e.key === 'm' || e.key === 'M') {
-        e.preventDefault();
-        newMelody();
       } else if (e.key === 'c' || e.key === 'C') {
         e.preventDefault();
         newChords();
@@ -1109,27 +1016,28 @@
     if (!chords || !BAR_COUNTS.includes(bars) || chords.length !== bars) return false;
     const k = Number(p.get('k'));
     const t = Number(p.get('t'));
-    const tune = M && p.get('mel') ? M.decode(p.get('mel'), bars) : null;
+    const style = optionOr('style', p.get('style'), state.style);
+    const rhythm = optionOr('rhythm', p.get('rhythm'), state.rhythm);
+    const bpm = t >= 50 && t <= 180 ? Math.round(t) : state.bpm;
     if (T.encodeChords(chords) === T.encodeChords(state.chords)
       && mode === state.mode && k === state.keyPc && bars === state.bars
-      && (!tune || tuneCode(tune) === tuneCode(state.tune))) return false;
+      && bpm === state.bpm && style === state.style && rhythm === state.rhythm) return false;
     state.mode = mode;
     state.keyPc = Number.isInteger(k) ? T.mod(k, 12) : state.keyPc;
     state.bars = bars;
-    if (t >= 50 && t <= 180) state.bpm = Math.round(t);
+    Object.assign(state, { bpm, style, rhythm });
     state.chords = chords;
     state.locks = Array.from({ length: state.bars }, () => false);
-    state.tune = savedTune(tune && p.get('mel'));
     return true;
   }
 
   function init() {
+    songs = loadSongs();
     if (!['major', 'minor'].includes(state.mode)) state.mode = 'major';
     state.keyPc = T.mod(Number(state.keyPc) || 0, 12);
     if (!readHash()) {
       randomizeKey();
       state.chords = T.generate(options(), [], []);
-      state.tune = newTune([]);
     }
     resetUndo();
     bind();
