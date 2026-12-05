@@ -6,15 +6,15 @@
   <title>Chord Roulette · Chords &amp; lyrics</title>
   <meta name="description" content="Find a chord progression and rhythm to sing over, then write your own chord sheet.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=split-sheet">
+  <link rel="stylesheet" href="style.css?v=score-pane">
 </head>
 <body>
-  <header class="site-header">
-    <h1>Chord Roulette</h1>
-    <p>Find a backing loop. Sing your own melody.</p>
-  </header>
-
-  <main>
+  <main class="studio">
+    <div class="workbench">
+    <header class="site-header">
+      <h1>Chord Roulette</h1>
+      <p>Find a backing loop. Sing your own melody.</p>
+    </header>
     <details id="loopBuilder" class="panel loop-builder" open>
       <summary><h2>Chord &amp; rhythm ideas</h2></summary>
       <p class="note">Shuffle a backing loop. Keep one you like for your chord sheet.</p>
@@ -135,8 +135,9 @@
 
     <section class="panel song-workspace" aria-labelledby="songsHeading">
       <div class="song-workspace-head">
-        <h2 id="songsHeading">Chord sheets</h2>
+        <h2 id="songsHeading" tabindex="-1">Song editor</h2>
         <p>Write lyrics and place chords where they change.</p>
+        <button type="button" id="viewScore" class="btn small pane-jump">View sheet ↓</button>
       </div>
       <div id="songs" class="songs"></div>
     </section>
@@ -195,20 +196,26 @@
       <ol id="history" class="history"></ol>
       <button type="button" id="clearHistory" class="btn ghost small" title="Keep current and favorites">Clear history</button>
     </details>
-  </main>
+    <footer class="site-footer">
+      <details>
+        <summary>Shortcuts</summary>
+        <p><kbd>Space</kbd> Play / Stop · <kbd>Enter</kbd> / <kbd>R</kbd> Shuffle · <kbd>C</kbd> Chords · <kbd>D</kbd> Drums · <kbd>1</kbd>–<kbd>8</kbd> Lock bar</p>
+      </details>
+      <p>Inspired by <a href="https://github.com/liotier/AkaiMPC" target="_blank" rel="noopener">liotier/AkaiMPC</a> (Unlicense)</p>
+    </footer>
+    </div>
 
-  <footer class="site-footer">
-    <details>
-      <summary>Shortcuts</summary>
-      <p><kbd>Space</kbd> Play / Stop · <kbd>Enter</kbd> / <kbd>R</kbd> Shuffle · <kbd>C</kbd> Chords · <kbd>D</kbd> Drums · <kbd>1</kbd>–<kbd>8</kbd> Lock bar</p>
-    </details>
-    <p>Inspired by <a href="https://github.com/liotier/AkaiMPC" target="_blank" rel="noopener">liotier/AkaiMPC</a> (Unlicense)</p>
-  </footer>
+    <section id="scorePane" class="chart-preview" tabindex="0" aria-labelledby="scoreHeading">
+      <h2 id="scoreHeading" class="pane-label">Chord sheet</h2>
+      <button type="button" id="backToEditor" class="btn small pane-jump">↑ Back to editor</button>
+      <div id="score"></div>
+    </section>
+  </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="js/theory.js?v=sheet"></script>
   <script src="js/audio.js?v=sheet"></script>
-  <script src="js/app.js?v=split-sheet"></script>
+  <script src="js/app.js?v=score-pane"></script>
 </body>
 </html>

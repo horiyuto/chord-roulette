@@ -604,21 +604,22 @@ ${esc(sec.chart)}</textarea>
   }
 
   function scoreHtml(song) {
+    if (!song) {
+      return `<h3 class="score-title">Current loop</h3>
+        <div class="loop-score">${chartHtml(chartFromLoop(names(state.chords)))}</div>
+        <p class="note">Add this loop to a song to write lyrics.</p>`;
+    }
     const sections = song.sections.map((sec, k) => `<section class="score-section" data-sec="${sec.id}">
         <h4 class="score-name">${esc(sectionName(sec, k))}</h4>
         <div class="chart-lines">${chartHtml(sec.chart)}</div>
       </section>`).join('');
-    return `<section class="chart-preview" aria-label="Chord sheet preview">
-        <p class="pane-label">Chord sheet</p>
-        <h3 class="score-title">${esc(song.title) || 'Untitled'}</h3>
-        ${sections || '<p class="chart-empty">Add a section to start your chord sheet.</p>'}
-      </section>`;
+    return `<h3 class="score-title">${esc(song.title) || 'Untitled'}</h3>
+      ${sections || '<p class="chart-empty">Add a section to start your chord sheet.</p>'}`;
   }
 
   function songHtml(song, text, editId = song.sections[0]?.id) {
     const sections = song.sections.map((sec, k) => sectionHtml(sec, k, song.sections.length, editId === sec.id)).join('');
-    return `<div class="song-desk"><section class="song-editor" aria-label="Song editor">
-      <h3 class="pane-label">Editor</h3>
+    return `<div class="song-editor">
       <div class="song-head">
         <button type="button" class="icon" data-act="back" title="All songs" aria-label="All songs">←</button>
         <input type="text" class="song-title" data-field="title" value="${esc(song.title)}" placeholder="Untitled" aria-label="Song title" maxlength="80" autocomplete="off">
@@ -629,7 +630,7 @@ ${esc(sec.chart)}</textarea>
       ${sections}
       <div class="song-actions"><button type="button" class="btn" data-act="blank">＋ Blank section</button>
         <button type="button" class="btn" data-act="build">Find a backing loop</button></div>
-      </section>${scoreHtml(song)}</div>`;
+      </div>`;
   }
 
   function renderSongs(text, editId) {
@@ -642,10 +643,12 @@ ${esc(sec.chart)}</textarea>
       box.dataset.view = view;
     }
     box.innerHTML = song ? songHtml(song, text, editId) : songListHtml();
+    $('score').innerHTML = scoreHtml(song);
   }
 
   function openSongView(id, editId) {
     if (playingSection && id !== state.songId) togglePlay();
+    if (id !== state.songId) $('scorePane').scrollTop = 0;
     state.songId = id;
     saveSettings();
     renderSongs(null, editId);
@@ -706,12 +709,6 @@ ${esc(sec.chart)}</textarea>
 
   function sectionAction(act, btn, song, sec) {
     const k = song.sections.indexOf(sec);
-    if (act === 'chord') {
-      const c = T.parseChordName(sec.keyPc, sec.mode, btn.dataset.label);
-      if (!c) return toast(`No preview for ${btn.dataset.label}`);
-      A.preview(T.voiceChord(T.rootPc(sec.keyPc, c), T.QUALITIES[c.q].iv, null, true), T.bassNote(sec.keyPc, c));
-      return;
-    }
     if (act === 'insert') {
       const area = btn.closest('[data-sec]').querySelector('.chart-source');
       area.setRangeText(`[${btn.dataset.label}]`, area.selectionStart, area.selectionStart, 'end');
@@ -774,6 +771,23 @@ ${esc(sec.chart)}</textarea>
   function bindSongs() {
     const box = $('songs');
     if (!box) return;
+    const output = $('score');
+    output.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-act="chord"]');
+      if (!btn) return;
+      const holder = btn.closest('[data-sec]');
+      const source = holder ? openSong()?.sections.find((s) => s.id === Number(holder.dataset.sec)) : state;
+      if (!source) return;
+      const c = T.parseChordName(source.keyPc, source.mode, btn.dataset.label);
+      if (!c) return toast(`No preview for ${btn.dataset.label}`);
+      A.preview(T.voiceChord(T.rootPc(source.keyPc, c), T.QUALITIES[c.q].iv, null, true), T.bassNote(source.keyPc, c));
+    });
+    for (const [button, target] of [['viewScore', 'scorePane'], ['backToEditor', 'songsHeading']]) {
+      $(button).addEventListener('click', () => {
+        $(target).focus({ preventScroll: true });
+        $(target).scrollIntoView({ block: 'start' });
+      });
+    }
     box.addEventListener('click', (e) => {
       const btn = e.target.closest && e.target.closest('[data-act]');
       if (!btn || btn.disabled) return;
@@ -791,12 +805,12 @@ ${esc(sec.chart)}</textarea>
       const value = String(el.value);
       if (field === 'title') {
         song.title = value;
-        box.querySelector('.score-title').textContent = value || 'Untitled';
+        output.querySelector('.score-title').textContent = value || 'Untitled';
       } else {
         const holder = el.closest('[data-sec]');
         const sec = holder && song.sections.find((s) => s.id === Number(holder.dataset.sec));
         if (!sec) return;
-        const score = box.querySelector(`.score-section[data-sec="${sec.id}"]`);
+        const score = output.querySelector(`.score-section[data-sec="${sec.id}"]`);
         if (field === 'name') {
           sec.name = value;
           score.querySelector('.score-name').textContent = sectionName(sec, song.sections.indexOf(sec));
@@ -830,6 +844,7 @@ ${esc(sec.chart)}</textarea>
     renderBars(all ? 'all' : changedIndex);
     renderDiatonic();
     renderHistory();
+    if ($('songs').dataset.view === 'list') $('score').innerHTML = scoreHtml(null);
     updateHash();
     saveSettings();
   }
@@ -845,6 +860,7 @@ ${esc(sec.chart)}</textarea>
     document.querySelectorAll('.bar').forEach((el) => {
       el.classList.toggle('now', Number(el.dataset.i) === i);
     });
+    document.querySelectorAll('.loop-score .sheet-chord').forEach((el, bar) => el.classList.toggle('now', bar === i));
   }
 
   function highlightSection(sec, bar) {

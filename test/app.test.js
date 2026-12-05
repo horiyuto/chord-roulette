@@ -383,8 +383,12 @@ const holderOf = (sec) => (sec === undefined ? null : Object.assign(element(), {
 const text = (v) => (v === undefined ? undefined : String(v));
 
 function songClick(app, act, { sec, label, song } = {}) {
-  const btn = { dataset: { act, label, song: text(song) } };
   const holder = holderOf(sec);
+  const btn = { dataset: { act, label, song: text(song) }, closest: (s) => s === '[data-sec]' ? holder : null };
+  if (act === 'chord') {
+    app.node('score').click({ target: { closest: (s) => s === '[data-act="chord"]' ? btn : null } });
+    return;
+  }
   const box = act === 'addToSong' ? app.node('loopBuilder') : app.node('songs');
   box.click({ target: { closest: (s) => (s === '[data-act]' || s === '[data-act="addToSong"]' ? btn : s === '[data-sec]' ? holder : null) } });
 }
@@ -461,9 +465,9 @@ test('a loop becomes an editable chord sheet; inline chord positions, lyrics and
   assert.equal(app.settings().songId, song.id);
   const html = sheetHtml(app);
   assert.doesNotMatch(html, /class="tune"/);
-  const [editor, sheet] = html.split('<section class="chart-preview"');
-  assert.match(editor, /class="chart-source"/);
-  assert.doesNotMatch(editor, /class="sheet-chord"/);
+  const sheet = app.node('score').html;
+  assert.match(html, /class="chart-source"/);
+  assert.doesNotMatch(html, /class="sheet-chord"/);
   assert.doesNotMatch(sheet, /<textarea|<input/);
   assert.deepEqual(Array.from(sheet.matchAll(/class="sheet-chord"[^>]*>([^<]+)</g), (m) => m[1]), app.names());
 
@@ -471,8 +475,8 @@ test('a loop becomes an editable chord sheet; inline chord positions, lyrics and
   songType(app, 'name', 'Intro', { sec: 1 });
   const chart = '\nそっと[C]声を[Am]重ねて\n\n[F]Hello & goodbye [G7]<end>';
   songType(app, 'chart', chart, { sec: 1 });
-  const score = app.node('songs').querySelector('.score-section[data-sec="1"]');
-  assert.equal(app.node('songs').querySelector('.score-title').textContent, 'My <song> "1"');
+  const score = app.node('score').querySelector('.score-section[data-sec="1"]');
+  assert.equal(app.node('score').querySelector('.score-title').textContent, 'My <song> "1"');
   assert.equal(score.querySelector('.score-name').textContent, 'Intro');
   const preview = score.querySelector('.chart-lines').html;
   assert.equal(preview.match(/class="chart-line"/g).length, 4);
@@ -489,6 +493,8 @@ test('a loop becomes an editable chord sheet; inline chord positions, lyrics and
   assert.match(sheetHtml(again), /value="My &#60;song&#62; &#34;1&#34;"/);
   assert.match(sheetHtml(again), /Hello &#38; goodbye/);
   assert.match(sheetHtml(again), /value="Intro"/);
+  assert.match(again.node('score').html, /class="score-name">Intro</);
+  assert.match(again.node('score').html, />Am<\/button><span class="chart-lyric">重ねて</);
   songClick(again, 'back');
   assert.match(sheetHtml(again), /<span class="song-name">My &#60;song&#62; &#34;1&#34;<\/span>/);
   assert.match(sheetHtml(again), /1 section\b/);
@@ -502,7 +508,7 @@ test('sections can be moved and replaced without losing lyrics; playback restore
   let answer = true;
   app.window.confirm = (message) => { asked.push(message); return answer; };
   const order = () => app.songs()[0].sections.map((s) => s.id);
-  const previewOrder = () => Array.from(sheetHtml(app).matchAll(/class="score-section" data-sec="(\d+)"/g), (m) => Number(m[1]));
+  const previewOrder = () => Array.from(app.node('score').html.matchAll(/class="score-section" data-sec="(\d+)"/g), (m) => Number(m[1]));
   songClick(app, 'addToSong');
   openLoop(app, '#m=minor&k=9&c=Im.m_IVm.m_Im.m_IVm.m&t=120&b=4&rhythm=bossa&style=arp');
   const chorus = app.names();
@@ -553,7 +559,26 @@ test('sections can be moved and replaced without losing lyrics; playback restore
   songClick(app, 'deleteSong');
   assert.deepEqual(app.songs(), []);
   assert.match(sheetHtml(app), /data-act="new"/);
-  assert.doesNotMatch(sheetHtml(app), /class="chart-preview"/);
+  assert.match(app.node('score').html, /Current loop/);
+});
+
+test('the page-wide score follows loop ideas until a song is open, without replacing its saved sheet', () => {
+  const app = openApp(SONG_LOOP, []);
+  const labels = () => Array.from(app.node('score').html.matchAll(/class="sheet-chord"[^>]*>([^<]+)</g), (m) => m[1]);
+  assert.deepEqual(labels(), app.names());
+  app.node('key').change({ target: { value: '2' } });
+  assert.deepEqual(labels(), ['D', 'Bm', 'G', 'A7']);
+  songClick(app, 'chord', { label: 'D' });
+  assert.equal(app.previews.at(-1).bass % 12, 2);
+  songClick(app, 'addToSong');
+  const score = app.node('score').html;
+  songClick(app, 'build');
+  app.node('key').change({ target: { value: '5' } });
+  assert.equal(app.node('score').html, score);
+  songClick(app, 'back');
+  assert.deepEqual(labels(), app.names());
+  songClick(app, 'open', { song: 1 });
+  assert.equal(app.node('score').html, score);
 });
 
 test('📋 copies a chord sheet with chords before lyrics and a link that reopens each loop', async () => {
