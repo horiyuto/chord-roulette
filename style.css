@@ -338,10 +338,15 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .h-date { color: var(--muted); font-size: 0.75rem; white-space: nowrap; }
 
 .song-workspace-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+.loop-builder > summary { cursor: pointer; }
+.loop-builder > summary h2 { display: inline; }
 .song-workspace-head h2, .loop-builder h2 { margin: 0; font-size: 1.15rem; }
 .song-workspace-head p { margin: 0; color: var(--muted); font-size: 0.85rem; }
 .songs { display: grid; gap: 12px; margin-top: 12px; justify-items: start; }
 .songs > * { max-width: 100%; }
+.song-desk, .song-editor { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
+.song-desk { width: 100%; align-items: start; }
+.pane-label { margin: 0; color: var(--muted); font-size: 0.85rem; font-weight: 600; }
 .note { color: var(--muted); font-size: 0.8rem; margin: 0; }
 .song-empty { color: var(--muted); margin: 0; max-width: 42rem; }
 .song-list { list-style: none; margin: 0; padding: 0; width: 100%; }
@@ -388,14 +393,16 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 .chart-editor summary { cursor: pointer; font-weight: 600; }
 .chord-palette { margin: 8px 0; }
 .chart-preview {
-  color-scheme: light;
-  background: #fffcf6;
-  color: #282622;
+  background: var(--bg);
+  color: var(--text);
   padding: clamp(12px, 3vw, 28px);
-  margin-top: 10px;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
-.chart-empty { margin: 0; color: #66615a; }
+.score-title { margin: 0 0 1em; font-size: 1.5rem; overflow-wrap: anywhere; }
+.score-name { margin: 0 0 0.4em; color: var(--accent); overflow-wrap: anywhere; }
+.score-section + .score-section { margin-top: 1.4em; padding-top: 1em; border-top: 1px solid var(--line); }
+.chart-empty { margin: 0; color: var(--muted); }
 .chart-line { display: flex; flex-wrap: wrap; align-items: flex-start; min-height: 1.5em; }
 .chart-line + .chart-line { margin-top: 0.5em; }
 .chart-cell { display: grid; grid-template-rows: 1.6em auto; max-width: 100%; }
@@ -406,7 +413,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   background: none;
   border: 0;
   border-radius: 3px;
-  color: #155c88;
+  color: var(--blue);
   font: inherit;
   font-weight: 700;
   padding: 0 0.4em 0 0;
@@ -415,7 +422,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sheet-chord:hover, .sheet-chord.now { background: #dbedfa; }
+.sheet-chord:hover { background: var(--panel-2); }
+.sheet-chord.now { background: var(--blue); color: var(--bg); }
 .sheet-text, .chart-source {
   width: 100%;
   background: var(--panel-2);
@@ -462,6 +470,12 @@ kbd {
 }
 
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (min-width: 540px) {
+  main:has(.song-desk) { max-width: 1480px; }
+  .song-desk { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 2vw, 28px); }
+  .chart-preview { position: sticky; top: 12px; max-height: calc(100dvh - 24px); overflow: auto; }
+}
 
 @media (max-width: 820px) {
   .bars { grid-template-columns: repeat(2, minmax(0, 1fr)); }

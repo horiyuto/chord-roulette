@@ -6,7 +6,7 @@
   <title>Chord Roulette · Chords &amp; lyrics</title>
   <meta name="description" content="Find a chord progression and rhythm to sing over, then write your own chord sheet.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=sheet">
+  <link rel="stylesheet" href="style.css?v=split-sheet">
 </head>
 <body>
   <header class="site-header">
@@ -15,8 +15,8 @@
   </header>
 
   <main>
-    <section id="loopBuilder" class="panel loop-builder" aria-labelledby="loopHeading">
-      <h2 id="loopHeading">Chord &amp; rhythm ideas</h2>
+    <details id="loopBuilder" class="panel loop-builder" open>
+      <summary><h2>Chord &amp; rhythm ideas</h2></summary>
       <p class="note">Shuffle a backing loop. Keep one you like for your chord sheet.</p>
       <section class="controls" aria-label="Loop settings">
       <div class="field">
@@ -131,7 +131,7 @@
       <div class="loop-builder-actions">
         <button type="button" class="btn primary" data-act="addToSong">＋ Add to chord sheet</button>
       </div>
-    </section>
+    </details>
 
     <section class="panel song-workspace" aria-labelledby="songsHeading">
       <div class="song-workspace-head">
@@ -209,6 +209,6 @@
 
   <script src="js/theory.js?v=sheet"></script>
   <script src="js/audio.js?v=sheet"></script>
-  <script src="js/app.js?v=sheet"></script>
+  <script src="js/app.js?v=split-sheet"></script>
 </body>
 </html>

@@ -595,18 +595,31 @@
           <span class="tools">${tool('load', active ? '■' : '▶', active ? 'Stop section' : 'Play section')}${tool('replace', '📥', 'Replace chords with current loop')}${tool('up', '↑', 'Move up', k === 0)}${tool('down', '↓', 'Move down', k === count - 1)}${tool('remove', '✕', 'Remove section')}</span>
         </div>
         <details class="chart-editor"${editing ? ' open' : ''}><summary>Edit lyrics &amp; chords</summary>
-          <p class="note">Place the cursor where a chord changes, then choose a chord or type it in brackets.</p>
-          <div class="chord-palette" role="group" aria-label="Insert a chord">${buttons}</div>
           <textarea class="chart-source" data-field="chart" aria-label="Lyrics and chords: ${name}" rows="3" placeholder="[C]Lyrics [Am]go here">
 ${esc(sec.chart)}</textarea>
+          <p class="note">Insert a chord at the cursor, or type it in brackets.</p>
+          <div class="chord-palette" role="group" aria-label="Insert a chord">${buttons}</div>
         </details>
-        <div class="chart-preview" aria-label="Chord sheet preview">${chartHtml(sec.chart)}</div>
       </section>`;
   }
 
-  function songHtml(song, text, editId) {
+  function scoreHtml(song) {
+    const sections = song.sections.map((sec, k) => `<section class="score-section" data-sec="${sec.id}">
+        <h4 class="score-name">${esc(sectionName(sec, k))}</h4>
+        <div class="chart-lines">${chartHtml(sec.chart)}</div>
+      </section>`).join('');
+    return `<section class="chart-preview" aria-label="Chord sheet preview">
+        <p class="pane-label">Chord sheet</p>
+        <h3 class="score-title">${esc(song.title) || 'Untitled'}</h3>
+        ${sections || '<p class="chart-empty">Add a section to start your chord sheet.</p>'}
+      </section>`;
+  }
+
+  function songHtml(song, text, editId = song.sections[0]?.id) {
     const sections = song.sections.map((sec, k) => sectionHtml(sec, k, song.sections.length, editId === sec.id)).join('');
-    return `<div class="song-head">
+    return `<div class="song-desk"><section class="song-editor" aria-label="Song editor">
+      <h3 class="pane-label">Editor</h3>
+      <div class="song-head">
         <button type="button" class="icon" data-act="back" title="All songs" aria-label="All songs">←</button>
         <input type="text" class="song-title" data-field="title" value="${esc(song.title)}" placeholder="Untitled" aria-label="Song title" maxlength="80" autocomplete="off">
         <button type="button" class="icon" data-act="copy" title="Copy chord sheet" aria-label="Copy chord sheet">📋</button>
@@ -615,13 +628,19 @@ ${esc(sec.chart)}</textarea>
       ${text ? `<textarea class="sheet-text" readonly rows="8" aria-label="Chord sheet">${esc(text)}</textarea>` : ''}
       ${sections}
       <div class="song-actions"><button type="button" class="btn" data-act="blank">＋ Blank section</button>
-        <button type="button" class="btn" data-act="build">Find a backing loop</button></div>`;
+        <button type="button" class="btn" data-act="build">Find a backing loop</button></div>
+      </section>${scoreHtml(song)}</div>`;
   }
 
   function renderSongs(text, editId) {
     const box = $('songs');
     if (!box) return;
     const song = openSong();
+    const view = song ? 'editor' : 'list';
+    if (box.dataset.view !== view) {
+      $('loopBuilder').open = !song;
+      box.dataset.view = view;
+    }
     box.innerHTML = song ? songHtml(song, text, editId) : songListHtml();
   }
 
@@ -635,6 +654,7 @@ ${esc(sec.chart)}</textarea>
   function showLoopBuilder() {
     const builder = $('loopBuilder');
     if (!builder) return;
+    builder.open = true;
     if (builder.scrollIntoView) builder.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -647,6 +667,7 @@ ${esc(sec.chart)}</textarea>
     const sec = addSection(target, chartFromLoop(names(state.chords)));
     const stored = saveSongs(target);
     openSongView(target.id, sec.id);
+    $('loopBuilder').open = false;
     const workspace = $('songs');
     if (workspace && workspace.scrollIntoView) workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (stored) toast(`Added: ${sec.name}`);
@@ -770,15 +791,19 @@ ${esc(sec.chart)}</textarea>
       const value = String(el.value);
       if (field === 'title') {
         song.title = value;
+        box.querySelector('.score-title').textContent = value || 'Untitled';
       } else {
         const holder = el.closest('[data-sec]');
         const sec = holder && song.sections.find((s) => s.id === Number(holder.dataset.sec));
         if (!sec) return;
-        if (field === 'name') sec.name = value;
-        else if (field === 'chart') {
+        const score = box.querySelector(`.score-section[data-sec="${sec.id}"]`);
+        if (field === 'name') {
+          sec.name = value;
+          score.querySelector('.score-name').textContent = sectionName(sec, song.sections.indexOf(sec));
+        } else if (field === 'chart') {
           if (playingSection === sec && String(sec.chart.match(chordMark)) !== String(value.match(chordMark))) togglePlay();
           sec.chart = value;
-          holder.querySelector('.chart-preview').innerHTML = chartHtml(value);
+          score.querySelector('.chart-lines').innerHTML = chartHtml(value);
         } else return;
       }
       saveSongs(song);
