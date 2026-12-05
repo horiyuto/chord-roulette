@@ -3,29 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Songwriting notebook · Chord Roulette</title>
-  <meta name="description" content="Build songs from chord loops, write lyrics bar by bar, and save your songwriting notes in your browser.">
+  <title>Chord Roulette · Chords &amp; lyrics</title>
+  <meta name="description" content="Find a chord progression and rhythm to sing over, then write your own chord sheet.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=notebook">
+  <link rel="stylesheet" href="style.css?v=score-pane">
 </head>
 <body>
-  <header class="site-header">
-    <h1>Songwriting notebook</h1>
-    <p>Build a song from loops. Add lyrics as you go.</p>
-  </header>
-
-  <main>
-    <section class="panel song-workspace" aria-labelledby="songsHeading">
-      <div class="song-workspace-head">
-        <h2 id="songsHeading">Songs</h2>
-        <p>Sections, chords and lyrics in one place.</p>
-      </div>
-      <div id="songs" class="songs"></div>
-    </section>
-
-    <details id="loopBuilder" class="panel options loop-builder">
-      <summary>Loop builder</summary>
-      <p class="note">Choose 2, 4 or 8 bars, then add the loop to your song.</p>
+  <main class="studio">
+    <div class="workbench">
+    <header class="site-header">
+      <h1>Chord Roulette</h1>
+      <p>Find a backing loop. Sing your own melody.</p>
+    </header>
+    <details id="loopBuilder" class="panel loop-builder" open>
+      <summary><h2>Chord &amp; rhythm ideas</h2></summary>
+      <p class="note">Shuffle a backing loop. Keep one you like for your chord sheet.</p>
       <section class="controls" aria-label="Loop settings">
       <div class="field">
         <details class="touch-picker" id="keyPicker" name="loop-picker" hidden>
@@ -119,22 +111,16 @@
     </section>
 
     <section class="parts" aria-label="Parts">
-      <div class="part" id="melodyPart" role="group" aria-label="Melody">
-        <span class="part-icon" title="Melody" aria-hidden="true">🎵</span>
-        <button type="button" id="newMelody" class="icon" aria-label="New melody" title="New melody, keep chords (M)">🎲</button>
-        <button type="button" id="lockMelody" class="icon lock" aria-label="Lock melody" aria-pressed="false">🔓</button>
-        <button type="button" id="muteMelody" class="icon mute" aria-label="Mute melody" aria-pressed="false">🔊</button>
-      </div>
       <div class="part" id="chordsPart" role="group" aria-label="Chords">
         <span class="part-icon" title="Chords" aria-hidden="true">🎹</span>
-        <button type="button" id="newChords" class="icon" aria-label="New chords" title="New chords, keep melody (C)">🎲</button>
+        <button type="button" id="newChords" class="icon" aria-label="New chords" title="New chords, keep key and drums (C)">🎲</button>
         <button type="button" id="lockChords" class="icon lock" aria-label="Lock chords" aria-pressed="false">🔓</button>
         <button type="button" id="muteChords" class="icon mute" aria-label="Mute chords" aria-pressed="false">🔊</button>
       </div>
       <div class="part" id="drumsPart" role="group" aria-label="Drums">
         <span class="part-icon" title="Drums" aria-hidden="true">🥁</span>
         <button type="button" id="newDrums" class="icon" aria-label="New drums" title="New drum pattern (D)">🎲</button>
-        <button type="button" id="lockDrums" class="icon lock" aria-label="Lock drums" aria-pressed="true">🔒</button>
+        <button type="button" id="lockDrums" class="icon lock" aria-label="Lock drums" aria-pressed="false">🔓</button>
         <button type="button" id="muteDrums" class="icon mute" aria-label="Mute drums" aria-pressed="false">🔊</button>
       </div>
     </section>
@@ -143,21 +129,21 @@
         <div id="bars" class="bars"></div>
       </section>
       <div class="loop-builder-actions">
-        <button type="button" class="btn primary" data-act="addToSong">＋ Add loop to song</button>
+        <button type="button" class="btn primary" data-act="addToSong">＋ Add to chord sheet</button>
       </div>
     </details>
 
+    <section class="panel song-workspace" aria-labelledby="songsHeading">
+      <div class="song-workspace-head">
+        <h2 id="songsHeading" tabindex="-1">Song editor</h2>
+        <p>Write lyrics and place chords where they change.</p>
+        <button type="button" id="viewScore" class="btn small pane-jump">View sheet ↓</button>
+      </div>
+      <div id="songs" class="songs"></div>
+    </section>
+
     <details class="panel options">
       <summary>Options</summary>
-      <div class="field">
-        <span class="label">Melody</span>
-        <div class="seg" id="melody" role="group" aria-label="Melody">
-          <button type="button" data-v="off">Off</button>
-          <button type="button" data-v="calm" title="Fewer, longer notes">Calm</button>
-          <button type="button" data-v="lively" title="More notes and syncopation">Lively</button>
-          <button type="button" data-v="busy" title="Many quick 16th notes">Busy</button>
-        </div>
-      </div>
       <div class="field">
         <span class="label">Feel</span>
         <div class="seg" id="feel" role="group" aria-label="Progression feel">
@@ -210,21 +196,26 @@
       <ol id="history" class="history"></ol>
       <button type="button" id="clearHistory" class="btn ghost small" title="Keep current and favorites">Clear history</button>
     </details>
-  </main>
+    <footer class="site-footer">
+      <details>
+        <summary>Shortcuts</summary>
+        <p><kbd>Space</kbd> Play / Stop · <kbd>Enter</kbd> / <kbd>R</kbd> Shuffle · <kbd>C</kbd> Chords · <kbd>D</kbd> Drums · <kbd>1</kbd>–<kbd>8</kbd> Lock bar</p>
+      </details>
+      <p>Inspired by <a href="https://github.com/liotier/AkaiMPC" target="_blank" rel="noopener">liotier/AkaiMPC</a> (Unlicense)</p>
+    </footer>
+    </div>
 
-  <footer class="site-footer">
-    <details>
-      <summary>Shortcuts</summary>
-      <p><kbd>Space</kbd> Play / Stop · <kbd>Enter</kbd> / <kbd>R</kbd> Shuffle · <kbd>M</kbd> Melody · <kbd>C</kbd> Chords · <kbd>D</kbd> Drums · <kbd>1</kbd>–<kbd>8</kbd> Lock bar</p>
-    </details>
-    <p>Inspired by <a href="https://github.com/liotier/AkaiMPC" target="_blank" rel="noopener">liotier/AkaiMPC</a> (Unlicense)</p>
-  </footer>
+    <section id="scorePane" class="chart-preview" tabindex="0" aria-labelledby="scoreHeading">
+      <h2 id="scoreHeading" class="pane-label">Chord sheet</h2>
+      <button type="button" id="backToEditor" class="btn small pane-jump">↑ Back to editor</button>
+      <div id="score"></div>
+    </section>
+  </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/theory.js?v=notebook"></script>
-  <script src="js/melody.js?v=notebook"></script>
-  <script src="js/audio.js?v=notebook"></script>
-  <script src="js/app.js?v=notebook"></script>
+  <script src="js/theory.js?v=sheet"></script>
+  <script src="js/audio.js?v=sheet"></script>
+  <script src="js/app.js?v=score-pane"></script>
 </body>
 </html>

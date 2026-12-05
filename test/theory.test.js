@@ -19,6 +19,24 @@ function seeded(seed) {
 
 const chord = (mode, id, q) => T.chordFromId(mode, id, q);
 
+test('every suggested chord name can be played back from a lyric sheet in its original key', () => {
+  for (const mode of ['major', 'minor']) {
+    for (let key = 0; key < 12; key++) {
+      for (const entry of T.POOLS[mode]) {
+        for (const q of new Set([...entry.tri, ...entry.sev, ...entry.ext])) {
+          const original = chord(mode, entry.id, q);
+          const label = T.chordName(key, mode, original);
+          const parsed = T.parseChordName(key, mode, label);
+          assert.ok(parsed, label);
+          assert.deepEqual([parsed.q, parsed.semi, T.chordName(key, mode, parsed)], [q, original.semi, label]);
+        }
+      }
+    }
+  }
+  assert.equal(T.parseChordName(0, 'major', 'Bbm7b5/Eb').bassPc, 3);
+  assert.equal(T.parseChordName(0, 'major', 'D/Garbage'), null);
+});
+
 test('キーに合わせてコード名を書く', () => {
   const am = ['Im', 'bVI', 'bIII', 'bVII', 'V'].map((id, i) => chord('minor', id, ['m', 'maj', 'maj', 'maj', 'dom7'][i]));
   assert.deepEqual(am.map((c) => T.chordName(9, 'minor', c)), ['Am', 'F', 'C', 'G', 'E7']);
@@ -328,38 +346,4 @@ test('弾き方は1小節の中で拍どおりに鳴り、保存済みの白玉�
       assert.ok(event.beat >= 0 && event.beat < 4 && event.dur > 0 && event.vel > 0, style);
     });
   });
-});
-
-test('メロディの裏拍の8分音符は、跳ねるドラムのときだけハイハットに合わせて遅らせる', () => {
-  const window = {};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../js/audio.js'), 'utf8'), { window });
-  const { slotBeat, drumEvents } = window.ChordAudio;
-  assert.deepEqual([0, 1, 2, 3, 8].map((s) => slotBeat(s, false)), [0, 0.5, 1, 1.5, 4]);
-  assert.deepEqual([0.5, 1.5, 2.5].map((s) => slotBeat(s, false)), [0.25, 0.75, 1.25]);
-  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
-  [[0.5, 1 / 3], [1.5, 5 / 6], [6.5, 3 + 1 / 3]].forEach(([s, beat]) => near(slotBeat(s, true), beat));
-  const swung = [0, 1, 2, 3, 4, 5, 6, 7].map((s) => slotBeat(s, true));
-  const hats = Array.from(drumEvents('shuffle')).filter((e) => e.sound === 'hat').map((e) => e.beat);
-  assert.deepEqual(swung, hats);
-});
-
-test('メロディに合うかの判定を渡すと、固定していない小節は合うコードだけから選び、合うものがなければ今のまま', () => {
-  const current = ['I', 'VIm', 'IV', 'V'].map((id, i) => chord('major', id, ['maj', 'm', 'maj', 'maj'][i]));
-  const fitting = { 1: ['IIIm', 'VIm', 'I'], 2: ['IIm', 'IV', 'VIm'], 3: ['V', 'VIIm7b5', 'IIIm'] };
-  for (let seed = 1; seed <= 40; seed++) {
-    for (const feel of ['smooth', 'balanced', 'random']) {
-      const out = T.generate({
-        mode: 'major', color: 'mix', feel, outside: 0.2, bars: 4, avoid: { 1: current[1], 2: current[2], 3: current[3] },
-        fit: (i, c) => (fitting[i] && fitting[i].includes(c.id) ? 3 : 0),
-      }, current, [true, false, false, false], seeded(seed));
-      assert.equal(out.length, 4);
-      assert.equal(out[0], current[0]);
-      [1, 2, 3].forEach((i) => {
-        assert.ok(fitting[i].includes(out[i].id), `${feel} ${seed} bar ${i}: ${out[i].id}`);
-        assert.notEqual(out[i].id, current[i].id);
-      });
-    }
-  }
-  const none = T.generate({ mode: 'major', bars: 4, fit: () => 0 }, current, [false, false, false, false], seeded(1));
-  assert.deepEqual(none, current);
 });
