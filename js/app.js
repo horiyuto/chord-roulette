@@ -698,8 +698,9 @@
           <span class="song-meta">${n} ${n === 1 ? 'section' : 'sections'}${s.at ? ` · ${formatDate(s.at)}` : ''}</span>
         </button></li>`;
     }).join('');
-    return `<button type="button" class="btn small" data-act="new" title="New song from this loop">＋ New song</button>
+    return `<button type="button" class="btn primary" data-act="new" title="Start a songwriting note">＋ New song</button>
       ${items ? `<ol class="song-list">${items}</ol>` : ''}
+      ${items ? '' : '<p class="song-empty">Start a song, add chord loops, and write lyrics under each bar.</p>'}
       <p class="note">Saved in this browser only.</p>`;
   }
 
@@ -740,7 +741,8 @@
       </div>
       ${text ? `<textarea class="sheet-text" readonly rows="8" aria-label="Chord sheet">${esc(text)}</textarea>` : ''}
       ${sections}
-      <button type="button" class="btn small" data-act="add" title="Add the current loop as a section">＋ Add this loop</button>`;
+      ${sections ? '' : '<p class="song-empty">Add a loop to create your first section. Lyrics can go under each chord.</p>'}
+      <button type="button" class="btn primary" data-act="build" title="Create a loop for this song">＋ Add loop</button>`;
   }
 
   function renderSongs(text) {
@@ -756,10 +758,32 @@
     renderSongs();
   }
 
+  function showLoopBuilder() {
+    const builder = $('loopBuilder');
+    if (!builder) return;
+    builder.open = true;
+    if (builder.scrollIntoView) builder.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function addLoopToSong(song) {
+    let target = song;
+    if (!target) {
+      target = { id: nextId(songs), title: '', at: 0, sections: [] };
+      songs.push(target);
+    }
+    const sec = addSection(target);
+    saveSongs(target);
+    openSongView(target.id);
+    const builder = $('loopBuilder');
+    if (builder) builder.open = false;
+    const workspace = $('songs');
+    if (workspace && workspace.scrollIntoView) workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast(`Added: ${sec.name}`);
+  }
+
   function songAction(act, btn, song, sec) {
     if (act === 'new') {
       const fresh = { id: nextId(songs), title: '', at: 0, sections: [] };
-      addSection(fresh);
       songs.push(fresh);
       saveSongs(fresh);
       openSongView(fresh.id);
@@ -769,10 +793,8 @@
       openSongView(0);
     } else if (!song) {
       /* 曲を開いていないときは、以下の操作はしない */
-    } else if (act === 'add') {
-      toast(`Added: ${addSection(song).name}`);
-      saveSongs(song);
-      renderSongs();
+    } else if (act === 'build') {
+      showLoopBuilder();
     } else if (act === 'copy') {
       copySheet(song);
     } else if (act === 'deleteSong') {
@@ -855,6 +877,13 @@
       }
       saveSongs(song);
     });
+    const builder = $('loopBuilder');
+    if (builder) {
+      builder.addEventListener('click', (e) => {
+        const btn = e.target.closest && e.target.closest('[data-act="addToSong"]');
+        if (btn) addLoopToSong(openSong());
+      });
+    }
     // 別のタブで曲を編集したら読み直す
     window.addEventListener('storage', (e) => {
       if (e.key !== STORE_SONGS) return;

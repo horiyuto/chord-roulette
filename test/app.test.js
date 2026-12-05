@@ -702,7 +702,8 @@ const text = (v) => (v === undefined ? undefined : String(v));
 function songClick(app, act, { sec, bar, song } = {}) {
   const btn = { dataset: { act, bar: text(bar), song: text(song) } };
   const holder = holderOf(sec);
-  app.node('songs').click({ target: { closest: (s) => (s === '[data-act]' ? btn : s === '[data-sec]' ? holder : null) } });
+  const box = act === 'addToSong' ? app.node('loopBuilder') : app.node('songs');
+  box.click({ target: { closest: (s) => (s === '[data-act]' || s === '[data-act="addToSong"]' ? btn : s === '[data-sec]' ? holder : null) } });
 }
 
 function songType(app, field, value, { sec, bar } = {}) {
@@ -715,12 +716,20 @@ function openLoop(app, hash) {
   app.window.hashchange();
 }
 
-test('a new song keeps the loop as its first section, and its title, names and lyrics survive reopening', () => {
+test('the songwriting notebook is primary; a new song starts empty and can add a loop before writing lyrics', () => {
   const app = openApp(SONG_LOOP, [], { melody: seededMelody(21) });
+  assert.ok(app.node('loopBuilder'));
+  assert.equal(app.node('loopBuilder').open, undefined, 'the loop builder starts collapsed');
   assert.match(sheetHtml(app), /data-act="new"/);
   assert.match(sheetHtml(app), /Saved in this browser only/);
   const history = app.entries();
   songClick(app, 'new');
+  assert.deepEqual(app.songs()[0].sections, []);
+  assert.match(sheetHtml(app), /data-act="build"/);
+  songClick(app, 'build');
+  assert.equal(app.node('loopBuilder').open, true);
+  songClick(app, 'addToSong');
+  assert.equal(app.node('loopBuilder').open, false);
   const [song] = app.songs();
   assert.deepEqual(song.sections, [{
     id: 1, name: 'Verse', keyPc: 0, mode: 'major', code: hashParam(app, 'c'), bpm: 96,
@@ -759,9 +768,12 @@ test('sections can be added, moved, replaced and removed, and ▶ opens a sectio
   app.window.confirm = (message) => { asked.push(message); return answer; };
   const order = () => app.songs()[0].sections.map((s) => s.id);
   songClick(app, 'new');
+  songClick(app, 'build');
+  songClick(app, 'addToSong');
   openLoop(app, '#m=minor&k=9&c=Im.m_IVm.m_Im.m_IVm.m&t=120&b=4');
   const chorus = app.names();
-  songClick(app, 'add');
+  songClick(app, 'build');
+  songClick(app, 'addToSong');
   assert.equal(app.node('toast').textContent, 'Added: Pre-chorus');
   songClick(app, 'up', { sec: 2 });
   assert.deepEqual(order(), [2, 1]);
@@ -808,6 +820,8 @@ test('📋 copies a chord sheet with chords before lyrics and a link that reopen
   const eight = '#m=major&k=2&c=I.maj_VIm.m_IV.maj_V.dom7_I.maj_VIm.m_IV.maj_V.dom7&t=88&b=8';
   const app = openApp(eight, [], { melody: seededMelody(23) });
   songClick(app, 'new');
+  songClick(app, 'build');
+  songClick(app, 'addToSong');
   songType(app, 'title', 'Morning');
   songType(app, 'lyric', 'Hello', { sec: 1, bar: 0 });
   songType(app, 'lyric', 'world', { sec: 1, bar: 5 });
