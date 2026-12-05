@@ -3,18 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chord Roulette</title>
-  <meta name="description" content="Roll a chord progression with a singable melody and play it as a 2-, 4- or 8-bar loop with drums.">
+  <title>Songwriting notebook · Chord Roulette</title>
+  <meta name="description" content="Build songs from chord loops, write lyrics bar by bar, and save your songwriting notes in your browser.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=songs">
+  <link rel="stylesheet" href="style.css?v=notebook">
 </head>
 <body>
   <header class="site-header">
-    <h1>Chord Roulette</h1>
+    <h1>Songwriting notebook</h1>
+    <p>Build a song from loops. Add lyrics as you go.</p>
   </header>
 
   <main>
-    <section class="panel controls" aria-label="Loop settings">
+    <section class="panel song-workspace" aria-labelledby="songsHeading">
+      <div class="song-workspace-head">
+        <h2 id="songsHeading">Songs</h2>
+        <p>Sections, chords and lyrics in one place.</p>
+      </div>
+      <div id="songs" class="songs"></div>
+    </section>
+
+    <details id="loopBuilder" class="panel options loop-builder">
+      <summary>Loop builder</summary>
+      <p class="note">Choose 2, 4 or 8 bars, then add the loop to your song.</p>
+      <section class="controls" aria-label="Loop settings">
       <div class="field">
         <details class="touch-picker" id="keyPicker" name="loop-picker" hidden>
           <summary>Key · <strong></strong></summary>
@@ -127,13 +139,12 @@
       </div>
     </section>
 
-    <section class="result" aria-live="polite">
-      <div id="bars" class="bars"></div>
-    </section>
-
-    <details class="panel options">
-      <summary>Songs</summary>
-      <div id="songs" class="songs"></div>
+      <section class="result" aria-live="polite">
+        <div id="bars" class="bars"></div>
+      </section>
+      <div class="loop-builder-actions">
+        <button type="button" class="btn primary" data-act="addToSong">＋ Add loop to song</button>
+      </div>
     </details>
 
     <details class="panel options">
@@ -211,9 +222,9 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/theory.js?v=songs"></script>
-  <script src="js/melody.js?v=songs"></script>
-  <script src="js/audio.js?v=songs"></script>
-  <script src="js/app.js?v=songs"></script>
+  <script src="js/theory.js?v=notebook"></script>
+  <script src="js/melody.js?v=notebook"></script>
+  <script src="js/audio.js?v=notebook"></script>
+  <script src="js/app.js?v=notebook"></script>
 </body>
 </html>
