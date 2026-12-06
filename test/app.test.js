@@ -366,29 +366,30 @@ test('固定は度数ではなくコードそのものを、キー変更・再�
 // ---- 曲ノート ----
 const SONG_LOOP = '#m=major&k=0&c=I.maj_VIm.m_IV.maj_V.dom7&t=96&b=4';
 const hashParam = (app, name) => new URLSearchParams(app.location.hash.slice(1)).get(name);
-const sheetHtml = (app) => app.node('songs').html;
-const holderOf = (sec) => (sec === undefined ? null : Object.assign(element(), { dataset: { sec: String(sec) } }));
+const editorHtml = (app) => app.node('songs').html;
+const scoreChords = (app) => Array.from(app.node('score').html.matchAll(/class="sheet-chord"[^>]*>([^<]+)</g), (m) => m[1]);
 const text = (v) => (v === undefined ? undefined : String(v));
+const withoutTime = ({ at, ...song }) => song;
 
-function songClick(app, act, { sec, label, song } = {}) {
-  const holder = holderOf(sec);
-  const btn = { dataset: { act, label, song: text(song) }, closest: (s) => s === '[data-sec]' ? holder : null };
-  if (act === 'chord') {
-    app.node('score').click({ target: { closest: (s) => s === '[data-act="chord"]' ? btn : null } });
-    return;
-  }
-  const box = act === 'addToSong' ? app.node('loopBuilder') : app.node('songs');
-  box.click({ target: { closest: (s) => (s === '[data-act]' || s === '[data-act="addToSong"]' ? btn : s === '[data-sec]' ? holder : null) } });
+function songClick(app, act, { label, song, part } = {}) {
+  const btn = { dataset: { act, label, song: text(song), part: text(part) } };
+  const target = { closest: (s) => (s === '[data-act]' || s === `[data-act="${act}"]` ? btn : null) };
+  const box = act === 'addToSong' ? 'loopBuilder' : act === 'chord' || act === 'playPart' ? 'score' : 'songs';
+  app.node(box).click({ target });
 }
 
-function songType(app, field, value, { sec } = {}) {
-  const holder = holderOf(sec);
-  app.node('songs').input({ target: { value, dataset: { field }, closest: (s) => (s === '[data-sec]' ? holder : null) } });
+function songType(app, field, value) {
+  app.node('songs').input({ target: { value, dataset: { field } } });
 }
 
-function openLoop(app, hash) {
-  app.location.hash = hash;
-  app.window.hashchange();
+function pick(app, id, value) {
+  app.node(id).value = value;
+  app.node(id).change({ target: { value } });
+}
+
+function setTempo(app, bpm) {
+  app.node('bpm').input({ target: { value: String(bpm) } });
+  app.node('bpm').change();
 }
 
 test('shuffle suggests a drum pattern with chords unless locked, even with old melody settings', () => {
@@ -411,261 +412,267 @@ test('shuffle suggests a drum pattern with chords unless locked, even with old m
   assert.equal(app.node('melodyPart'), undefined);
 });
 
-test('a song can start with lyrics alone; free-length charts and slash chords play as written', () => {
+
+test('the song is one text: # lines name sections, writing starts a song, and the score shows the loop until then', () => {
   const app = openApp(SONG_LOOP, []);
-  const player = app.window.ChordAudio.Player;
-  songClick(app, 'new');
-  assert.match(sheetHtml(app), /class="chart-editor" open/);
-  songType(app, 'chart', 'まだ歌詞だけ', { sec: 1 });
-  songClick(app, 'load', { sec: 1 });
-  assert.equal(player.playing, false);
-  assert.match(app.node('toast').textContent, /Add a chord/);
-  songType(app, 'chart', 'まだ[D/F#]歌詞[Am]だけ\n[Cmaj7]', { sec: 1 });
-  const loop = app.location.hash;
-  songClick(app, 'load', { sec: 1 });
-  assert.equal(player.playing, true);
-  const sound = player.getState();
-  assert.deepEqual(Array.from(sound.bass, (n) => n % 12), [6, 9, 0]);
-  assert.deepEqual(sound.voicings[0].map((n) => n % 12).sort((a, b) => a - b), [2, 6, 9]);
-  assert.equal(app.location.hash, loop, 'a 3-chord chart does not overwrite the 4-bar idea');
-  songType(app, 'chart', '[D/F#]違う歌詞[Am][Cmaj7]', { sec: 1 });
-  assert.equal(player.playing, true, 'writing lyrics does not interrupt the accompaniment');
-  songType(app, 'chart', '[D/F#]続き[unknown]', { sec: 1 });
-  assert.equal(player.playing, false);
-  songClick(app, 'load', { sec: 1 });
-  assert.equal(player.playing, false);
-  assert.match(app.node('toast').textContent, /cannot be played/);
-  songClick(app, 'blank');
-  assert.deepEqual(app.songs()[0].sections.map((s) => s.chart), ['[D/F#]続き[unknown]', '']);
-});
-
-test('a loop becomes an editable chord sheet; inline chord positions, lyrics and blank lines survive reopening', () => {
-  const app = openApp(SONG_LOOP, []);
-  assert.match(sheetHtml(app), /data-act="new"/);
-  assert.match(sheetHtml(app), /Saved in this browser only/);
-  const history = app.entries();
-  songClick(app, 'addToSong');
-  const [song] = app.songs();
-  assert.deepEqual(song.sections, [{
-    id: 1, name: 'Verse', keyPc: 0, mode: 'major', chart: '[C] [Am] [F] [G7]', bpm: 96,
-    style: 'whole', rhythm: 'eight',
-  }]);
-  assert.equal(app.settings().songId, song.id);
-  const html = sheetHtml(app);
-  assert.doesNotMatch(html, /class="tune"/);
-  const sheet = app.node('score').html;
-  assert.match(html, /class="chart-source"/);
-  assert.doesNotMatch(html, /class="sheet-chord"/);
-  assert.doesNotMatch(sheet, /<textarea|<input/);
-  assert.deepEqual(Array.from(sheet.matchAll(/class="sheet-chord"[^>]*>([^<]+)</g), (m) => m[1]), app.names());
-
-  songType(app, 'title', 'My <song> "1"');
-  songType(app, 'name', 'Intro', { sec: 1 });
-  const chart = '\nそっと[C]声を[Am]重ねて\n\n[F]Hello & goodbye [G7]<end>';
-  songType(app, 'chart', chart, { sec: 1 });
-  const score = app.node('score').querySelector('.score-section[data-sec="1"]');
-  assert.equal(app.node('score').querySelector('.score-title').textContent, 'My <song> "1"');
-  assert.equal(score.querySelector('.score-name').textContent, 'Intro');
-  const preview = score.querySelector('.chart-lines').html;
-  assert.equal(preview.match(/class="chart-line"/g).length, 4);
-  assert.match(preview, />C<\/button><span class="chart-lyric">声を</);
-  assert.match(preview, />Am<\/button><span class="chart-lyric">重ねて</);
-  assert.match(preview, /&#60;end&#62;/);
-  assert.equal(sheetHtml(app), html, 'typing does not redraw the sheet');
-  const saved = app.songs()[0];
-  assert.deepEqual([saved.title, saved.sections[0].name], ['My <song> "1"', 'Intro']);
-  assert.equal(saved.sections[0].chart, chart);
-  assert.deepEqual(app.entries(), history);
-
-  const again = openApp(SONG_LOOP, [], { songs: app.songs(), settings: app.settings() });
-  assert.match(sheetHtml(again), /value="My &#60;song&#62; &#34;1&#34;"/);
-  assert.match(sheetHtml(again), /Hello &#38; goodbye/);
-  assert.match(sheetHtml(again), /value="Intro"/);
-  assert.match(again.node('score').html, /class="score-name">Intro</);
-  assert.match(again.node('score').html, />Am<\/button><span class="chart-lyric">重ねて</);
-  songClick(again, 'back');
-  assert.match(sheetHtml(again), /<span class="song-name">My &#60;song&#62; &#34;1&#34;<\/span>/);
-  assert.match(sheetHtml(again), /1 section\b/);
-  songClick(again, 'open', { song: 1 });
-  assert.match(sheetHtml(again), /data-sec="1"/);
-});
-
-test('sections can be moved and replaced without losing lyrics; playback restores the saved backing', () => {
-  const app = openApp(SONG_LOOP, []);
-  const asked = [];
-  let answer = true;
-  app.window.confirm = (message) => { asked.push(message); return answer; };
-  const order = () => app.songs()[0].sections.map((s) => s.id);
-  const previewOrder = () => Array.from(app.node('score').html.matchAll(/class="score-section" data-sec="(\d+)"/g), (m) => Number(m[1]));
-  songClick(app, 'addToSong');
-  openLoop(app, '#m=minor&k=9&c=Im.m_IVm.m_Im.m_IVm.m&t=120&b=4&rhythm=bossa&style=arp');
-  const chorus = app.names();
-  songClick(app, 'build');
-  assert.equal(app.node('loopBuilder').open, true);
-  songClick(app, 'addToSong');
-  assert.equal(app.node('loopBuilder').open, false);
-  assert.equal(app.node('toast').textContent, 'Added: Pre-chorus');
-  songClick(app, 'up', { sec: 2 });
-  assert.deepEqual(order(), [2, 1]);
-  assert.deepEqual(previewOrder(), [2, 1]);
-  songClick(app, 'down', { sec: 2 });
-  songClick(app, 'down', { sec: 2 });
-  assert.deepEqual(order(), [1, 2]);
-
-  songType(app, 'chart', '[C]a[Am]b\n[F]c[G7]d', { sec: 1 });
-  openLoop(app, '#m=major&k=7&c=I.maj_IV.maj&t=100&b=2&rhythm=none&style=pad');
-  answer = false;
-  songClick(app, 'replace', { sec: 1 });
-  assert.match(asked.pop(), /Your lyrics will stay/);
-  assert.equal(app.songs()[0].sections[0].keyPc, 0, 'cancelling keeps the section');
-  answer = true;
-  songClick(app, 'replace', { sec: 1 });
-  const verse = app.songs()[0].sections[0];
-  assert.deepEqual(
-    [verse.name, verse.keyPc, verse.chart, verse.bpm, verse.style, verse.rhythm],
-    ['Verse', 7, '[G]a[C]b\ncd', 100, 'pad', 'none'],
-  );
-
-  songClick(app, 'load', { sec: 2 });
-  assert.deepEqual(app.names(), ['G', 'C'], 'auditioning another key leaves the current proposal untouched');
-  assert.deepEqual([hashParam(app, 'm'), hashParam(app, 'k'), hashParam(app, 't')], ['major', '7', '100']);
-  assert.equal(app.window.ChordAudio.Player.playing, true);
-  const backing = app.window.ChordAudio.Player.getState();
-  assert.deepEqual([backing.style, backing.rhythm, backing.bpm], ['arp', 'bossa', 120]);
-  assert.ok(!('melody' in backing));
-  songClick(app, 'chord', { sec: 2, label: chorus[1] });
-  assert.equal(app.previews.at(-1).bass, backing.bass[1]);
-
-  answer = false;
-  songClick(app, 'remove', { sec: 2 });
-  assert.deepEqual(order(), [1, 2]);
-  answer = true;
-  songClick(app, 'remove', { sec: 2 });
-  assert.deepEqual(order(), [1]);
-  assert.deepEqual(previewOrder(), [1]);
-  assert.equal(app.window.ChordAudio.Player.playing, false);
-  songClick(app, 'deleteSong');
-  assert.deepEqual(app.songs(), []);
-  assert.match(sheetHtml(app), /data-act="new"/);
+  const editor = editorHtml(app);
+  assert.match(editor, /<textarea class="chart-source" data-field="chart"/);
+  assert.match(editor, /data-act="new"/);
+  assert.match(editor, /Saved in this browser only/);
+  assert.doesNotMatch(editor, /data-sec|data-act="(back|blank|up|down|replace|remove|load)"/);
   assert.match(app.node('score').html, /Current loop/);
-});
-
-test('the page-wide score follows loop ideas until a song is open, without replacing its saved sheet', () => {
-  const app = openApp(SONG_LOOP, []);
-  const labels = () => Array.from(app.node('score').html.matchAll(/class="sheet-chord"[^>]*>([^<]+)</g), (m) => m[1]);
-  assert.deepEqual(labels(), app.names());
+  assert.deepEqual(scoreChords(app), app.names());
   app.node('key').change({ target: { value: '2' } });
-  assert.deepEqual(labels(), ['D', 'Bm', 'G', 'A7']);
+  assert.deepEqual(scoreChords(app), ['D', 'Bm', 'G', 'A7']);
+  assert.match(app.node('songs').querySelector('.chord-palette').html, /^<button[^>]*data-label="D"/);
   songClick(app, 'chord', { label: 'D' });
   assert.equal(app.previews.at(-1).bass % 12, 2);
-  songClick(app, 'addToSong');
+
+  songType(app, 'chart', '');
+  assert.equal(app.settings().songId, 0, 'an empty editor does not create a song');
+  songType(app, 'chart', 'まだ歌詞だけ');
+  assert.deepEqual(app.songs().map(withoutTime), [{
+    id: 1, title: '', keyPc: 2, mode: 'major', bpm: 96, style: 'whole', rhythm: 'eight', chart: 'まだ歌詞だけ',
+  }]);
+  assert.equal(app.settings().songId, 1);
+
+  const chart = 'intro [C]words\n# Verse\nそっと[C]声を[Am]重ねて\n\n＃ サビ \n[F]Hello & goodbye [G7]<end>\n\n\n# [Em] Outro\n#\n[D/F#]';
+  songType(app, 'chart', chart);
+  songType(app, 'title', 'My <song> "1"');
+  assert.equal(editorHtml(app), editor, 'typing does not redraw the editor');
   const score = app.node('score').html;
-  songClick(app, 'build');
-  app.node('key').change({ target: { value: '5' } });
-  assert.equal(app.node('score').html, score);
-  songClick(app, 'back');
-  assert.deepEqual(labels(), app.names());
-  songClick(app, 'open', { song: 1 });
-  assert.equal(app.node('score').html, score);
+  assert.match(score, /class="score-title">My &#60;song&#62; &#34;1&#34;</);
+  assert.ok(score.includes(`Key ${T.keyLabel(2, 'major')} · 96 BPM`));
+  assert.deepEqual(Array.from(score.matchAll(/class="score-name"><span>([^<]*)</g), (m) => m[1]), ['Verse', 'サビ', '[Em] Outro', 'Section 4']);
+  assert.deepEqual(scoreChords(app), ['C', 'C', 'Am', 'F', 'G7', 'D/F#'], 'brackets in a heading are not chords');
+  assert.deepEqual(Array.from(score.matchAll(/data-act="playPart" data-part="(\d+)"/g), (m) => Number(m[1])), [1, 2, 4]);
+  assert.match(score, />C<\/button><span class="chart-lyric">声を</);
+  assert.match(score, /Hello &#38; goodbye /);
+  assert.match(score, /&#60;end&#62;<\/span><\/span><\/div><\/div><\/section>/, 'blank lines at the end of a section are trimmed');
+  assert.equal(app.songs()[0].chart, chart);
+
+  const again = openApp(app.location.hash, [], { songs: app.songs(), settings: app.settings() });
+  assert.equal(again.settings().songId, 1);
+  assert.match(editorHtml(again), /value="My &#60;song&#62; &#34;1&#34;"/);
+  assert.ok(editorHtml(again).includes('>\nintro [C]words\n# Verse\n'));
+  assert.match(editorHtml(again), /Hello &#38; goodbye \[G7\]&#60;end&#62;/);
+  assert.match(editorHtml(again), /aria-current="true">\s*<span class="song-name">My &#60;song&#62;/);
+  assert.equal(again.node('score').html, score);
+
+  const area = again.node('songs').querySelector('.chart-source');
+  Object.assign(area, { value: 'la', selectionStart: 2, dataset: { field: 'chart' } });
+  area.setRangeText = function (insert, start, end) { this.value = this.value.slice(0, start) + insert + this.value.slice(end); };
+  songClick(again, 'insert', { label: 'G' });
+  assert.equal(again.songs()[0].chart, 'la[G]');
+  assert.equal(area.focused, true);
+
+  songClick(again, 'new');
+  assert.equal(again.settings().songId, 0);
+  assert.match(editorHtml(again), /data-field="chart"[^>]*>\n<\/textarea>/);
+  assert.equal(again.node('songs').querySelector('.chart-source').focused, true);
+  assert.match(again.node('score').html, /Current loop/);
+  songType(again, 'title', 'x');
+  songType(again, 'title', '');
+  assert.deepEqual(again.songs().map((s) => s.id), [1, 2]);
+  songClick(again, 'open', { song: 1 });
+  assert.deepEqual(again.songs().map((s) => s.id), [1], 'a song left empty is not kept');
+  assert.match(editorHtml(again), /value="My &#60;song&#62;/);
 });
 
-test('次のセクションは曲のキーを使い、別の曲や共有ループを試した後も元の曲のキーを復元する', () => {
+test('Add to sheet writes the loop under the next section heading, always in the song key', () => {
   const app = openApp(SONG_LOOP, []);
+  const bracketed = () => app.names().map((n) => `[${n}]`).join(' ');
   songClick(app, 'addToSong');
-  const verse = app.songs()[0].sections[0];
-  songClick(app, 'blank');
-  songType(app, 'chart', 'まだ歌詞だけ', { sec: 2 });
-  app.node('key').change({ target: { value: '2' } });
-  app.node('mode').click({ target: { closest: () => ({ dataset: { v: 'minor' } }) } });
-  songClick(app, 'build');
+  assert.equal(app.node('toast').textContent, 'Added: Verse');
+  assert.equal(app.songs()[0].chart, '# Verse\n[C] [Am] [F] [G7]');
+  assert.match(editorHtml(app), />\n# Verse\n\[C\] \[Am\] \[F\] \[G7\]<\/textarea>/);
+  songType(app, 'chart', '# Verse\n[C]そっと [Am] [F] [G7]\n\n\n');
   app.node('roll').click();
-  const nextChart = app.names().map((name) => `[${name}]`).join(' ');
+  assert.deepEqual([hashParam(app, 'k'), hashParam(app, 'm')], ['0', 'major']);
   songClick(app, 'addToSong');
-  const song = app.songs()[0];
-  const key = ({ keyPc, mode }) => [keyPc, mode];
-  assert.deepEqual(key(song), [2, 'minor']);
-  assert.deepEqual(song.sections[0], verse, 'written chords are not transposed');
-  assert.deepEqual(song.sections.slice(1).map(key), [[2, 'minor'], [2, 'minor']]);
-  assert.deepEqual(song.sections.slice(1).map((s) => s.chart), ['まだ歌詞だけ', nextChart]);
+  assert.equal(app.node('toast').textContent, 'Added: Pre-chorus');
+  assert.equal(app.songs()[0].chart, `# Verse\n[C]そっと [Am] [F] [G7]\n\n# Pre-chorus\n${bracketed()}`);
+  assert.equal(app.songs()[0].rhythm, hashParam(app, 'rhythm'), 'a shuffled rhythm becomes the song rhythm');
 
-  const shared = openApp(SONG_LOOP, [], { songs: [song], settings: app.settings() });
-  assert.equal(shared.settings().songId, 0, 'opening a conflicting shared key does not overwrite the saved song');
-  assert.deepEqual(shared.songs()[0], song);
-  songClick(shared, 'new');
-  songClick(shared, 'back');
-  songClick(shared, 'open', { song: song.id });
-  songClick(shared, 'build');
-  shared.node('roll').click();
-  songClick(shared, 'addToSong');
-  assert.deepEqual(key(shared.songs()[0].sections.at(-1)), [2, 'minor']);
-  const again = openApp('', [], { songs: shared.songs(), settings: { songId: song.id, keyPc: 7, mode: 'major' } });
-  assert.deepEqual([hashParam(again, 'k'), hashParam(again, 'm')], ['2', 'minor']);
+  const written = app.songs()[0].chart;
+  app.node('key').change({ target: { value: '9' } });
+  app.node('mode').click({ target: { closest: () => ({ dataset: { v: 'minor' } }) } });
+  assert.deepEqual([app.songs()[0].keyPc, app.songs()[0].mode], [9, 'minor']);
+  assert.equal(app.songs()[0].chart, written, 'written chords are not transposed');
+  assert.match(app.node('songs').querySelector('.chord-palette').html, /^<button[^>]*data-label="Am"/);
+  for (let n = 0; n < 3; n++) {
+    app.node('roll').click();
+    songClick(app, 'addToSong');
+    assert.deepEqual([hashParam(app, 'k'), hashParam(app, 'm')], ['9', 'minor']);
+    assert.ok(app.songs()[0].chart.endsWith(`\n${bracketed()}`));
+  }
+  assert.deepEqual(Array.from(app.songs()[0].chart.matchAll(/^# (.+)$/gm), (m) => m[1]), ['Verse', 'Pre-chorus', 'Chorus', 'Bridge', 'Section 5']);
+
+  songClick(app, 'new');
+  songType(app, 'chart', '# chorus\n[Am]la\n# Verse\n[F]la');
+  for (let n = 0; n < 3; n++) songClick(app, 'addToSong');
+  assert.deepEqual(Array.from(app.songs().at(-1).chart.matchAll(/^# (.+)$/gm), (m) => m[1]), ['chorus', 'Verse', 'Pre-chorus', 'Bridge', 'Section 5'], 'names already written are not reused');
 });
 
-test('📋 copies a chord sheet with chords before lyrics and a link that reopens each loop', async () => {
-  const eight = '#m=major&k=2&c=I.maj_VIm.m_IV.maj_V.dom7_I.maj_VIm.m_IV.maj_V.dom7&t=88&b=8';
-  const app = openApp(`${eight}&rhythm=funk&style=strum`, []);
+test('tempo, rhythm and style belong to the song: saved, heard live, and restored when a song is reopened', () => {
+  const app = openApp(SONG_LOOP, []);
+  const player = app.window.ChordAudio.Player;
+  const song = () => app.songs().find((s) => s.id === app.settings().songId);
+  songType(app, 'chart', '# Verse\n[C]la [G]la');
+  setTempo(app, 120);
+  pick(app, 'rhythm', 'bossa');
+  pick(app, 'style', 'arp');
+  assert.deepEqual([song().bpm, song().rhythm, song().style], [120, 'bossa', 'arp']);
+  assert.match(app.node('score').html, /· 120 BPM/);
+  assert.deepEqual([hashParam(app, 't'), hashParam(app, 'rhythm')], ['120', 'bossa']);
+
+  songClick(app, 'playSong');
+  assert.equal(player.playing, true);
+  app.node('bpm').input({ target: { value: '140' } });
+  pick(app, 'rhythm', 'funk');
+  const live = player.getState();
+  assert.deepEqual([live.bpm, live.rhythm, live.style], [140, 'funk', 'arp']);
+  app.node('bpm').change();
+  assert.equal(song().bpm, 140);
+
+  app.node('lockDrums').click();
+  app.node('roll').click();
+  assert.equal(song().rhythm, 'funk', 'a kept rhythm survives Shuffle');
+  app.node('newDrums').click();
+  const drums = song().rhythm;
+  assert.notEqual(drums, 'funk');
+  assert.equal(drums, hashParam(app, 'rhythm'));
+
+  songClick(app, 'new');
+  assert.equal(player.playing, false, 'leaving a song stops it');
+  app.node('key').change({ target: { value: '5' } });
+  setTempo(app, 70);
+  songType(app, 'title', 'Second');
+  pick(app, 'rhythm', 'reggae');
+  assert.deepEqual([song().id, song().keyPc, song().bpm, song().rhythm, song().style], [2, 5, 70, 'reggae', 'arp']);
+  songClick(app, 'open', { song: 1 });
+  assert.deepEqual([hashParam(app, 'k'), hashParam(app, 't'), hashParam(app, 'rhythm'), hashParam(app, 'style')], ['0', '140', drums, 'arp']);
+  assert.equal(app.node('bpm').value, 140);
+  assert.equal(app.entries()[0].keyPc, 0);
+  songClick(app, 'open', { song: 2 });
+  assert.deepEqual([hashParam(app, 'k'), hashParam(app, 't'), hashParam(app, 'rhythm')], ['5', '70', 'reggae']);
+
+  const reopened = openApp(app.location.hash, [], { songs: app.songs(), settings: app.settings() });
+  assert.deepEqual([reopened.settings().songId, hashParam(reopened, 't')], [2, '70']);
+  const edited = app.songs().map((s) => (s.id === 2 ? { ...s, bpm: 100 } : s));
+  const reload = openApp(app.location.hash, [], { songs: edited, settings: app.settings() });
+  assert.deepEqual([reload.settings().songId, hashParam(reload, 't')], [2, '100'], 'a reload picks up the song saved by another tab');
+
+  const shared = openApp(SONG_LOOP, [], { songs: app.songs(), settings: app.settings() });
+  assert.equal(shared.settings().songId, 0, 'a shared loop with other settings does not overwrite the open song');
+  assert.deepEqual(shared.songs(), app.songs());
+  assert.deepEqual([hashParam(shared, 'k'), hashParam(shared, 't')], ['0', '96']);
+  songClick(shared, 'open', { song: 2 });
+  assert.deepEqual([hashParam(shared, 'k'), hashParam(shared, 't'), hashParam(shared, 'rhythm')], ['5', '70', 'reggae']);
+
+  const noLink = openApp('', [], { songs: app.songs(), settings: { songId: 1, keyPc: 7, mode: 'major', bpm: 60 } });
+  assert.deepEqual([hashParam(noLink, 'k'), hashParam(noLink, 't')], ['0', '140']);
+});
+
+test('Play song and each section ▶ play the written chords, slash chords included, without changing the loop', () => {
+  const app = openApp(SONG_LOOP, []);
+  const player = app.window.ChordAudio.Player;
+  const bassOf = () => Array.from(player.getState().bass, (n) => n % 12);
+  songClick(app, 'playSong');
+  assert.equal(player.playing, false);
+  assert.match(app.node('toast').textContent, /Add a chord in brackets to play this song/);
+  songType(app, 'chart', '# A\n[D/F#]まだ[Am]歌詞\n# B\n[Cmaj7]だけ');
+  const loop = app.location.hash;
+  const names = app.names();
+  songClick(app, 'playSong');
+  assert.equal(player.playing, true);
+  assert.deepEqual(bassOf(), [6, 9, 0]);
+  assert.deepEqual(player.getState().voicings[0].map((n) => n % 12).sort((a, b) => a - b), [2, 6, 9]);
+  assert.equal(app.node('play').textContent, 'Stop');
+  assert.equal(app.location.hash, loop);
+  assert.deepEqual(app.names(), names);
+  songType(app, 'chart', '# A\n[D/F#]違う[Am]歌詞\n# B\n[Cmaj7]だけ');
+  assert.equal(player.playing, true, 'writing lyrics does not interrupt the accompaniment');
+
+  songClick(app, 'playPart', { part: 2 });
+  assert.deepEqual([player.playing, bassOf()], [true, [0]]);
+  songClick(app, 'playPart', { part: 2 });
+  assert.equal(player.playing, false, '■ stops the section');
+  songClick(app, 'playPart', { part: 1 });
+  assert.deepEqual(bassOf(), [6, 9]);
+  songType(app, 'chart', '# A\n[D/F#]違う[Am]歌詞\n# B\n[C]だけ');
+  assert.equal(player.playing, true, 'editing another section keeps this one playing');
+  songType(app, 'chart', '# A\n[D]違う[Am]歌詞\n# B\n[C]だけ');
+  assert.equal(player.playing, false, 'changing a playing chord stops it');
+
+  songType(app, 'chart', '# A\n[D]続き[unknown]');
+  songClick(app, 'playSong');
+  assert.equal(player.playing, false);
+  assert.equal(app.node('toast').textContent, "Can't play [unknown]");
+  songClick(app, 'playPart', { part: 1 });
+  assert.equal(player.playing, false);
+  songType(app, 'chart', '# A\n[D/F#]続き');
+  songClick(app, 'playSong');
+  app.node('play').click();
+  assert.deepEqual([player.playing, app.node('play').textContent], [false, 'Play']);
+  songClick(app, 'chord', { label: 'D/F#' });
+  assert.equal(app.previews.at(-1).bass % 12, 6);
+  app.node('play').click();
+  assert.equal(player.getState().voicings.length, 4, 'the main Play button plays the loop');
+});
+
+test('Copy sheet gives the title, key, tempo and whole text; without a clipboard it shows the text to copy', async () => {
+  const app = openApp('#m=major&k=2&c=I.maj_VIm.m_IV.maj_V.dom7&t=88&b=4', []);
   songClick(app, 'addToSong');
   songType(app, 'title', 'Morning');
-  const chart = app.songs()[0].sections[0].chart.replace('[D]', '[D]Hello').replace('\n[D] [Bm]', '\n[D] [Bm]world');
-  songType(app, 'chart', chart, { sec: 1 });
+  songType(app, 'chart', `${app.songs()[0].chart.replace('[D]', '[D]Hello')}\n\n`);
   let copied = null;
   app.window.navigator = { clipboard: { writeText: async (sheet) => { copied = sheet; } } };
   songClick(app, 'copy');
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(app.node('toast').textContent, 'Chord sheet copied');
-  const n = app.names();
-  const lines = copied.split('\n');
-  assert.deepEqual(lines.slice(0, 5), [
-    'Morning', '', `Verse (${T.keyLabel(2, 'major')}, 88 BPM)`,
-    `[${n[0]}]Hello [${n[1]}] [${n[2]}] [${n[3]}]`,
-    `[${n[4]}] [${n[5]}]world [${n[6]}] [${n[7]}]`,
-  ]);
-  assert.equal(lines.length, 6);
-  const reopened = openApp(lines[5], []);
-  assert.deepEqual(reopened.names(), n);
-  assert.equal(hashParam(reopened, 't'), '88');
-  assert.deepEqual([hashParam(reopened, 'style'), hashParam(reopened, 'rhythm')], ['strum', 'funk']);
+  assert.equal(copied, `Morning\nKey ${T.keyLabel(2, 'major')} · 88 BPM\n\n# Verse\n[D]Hello [Bm] [G] [A7]`);
 
-  // クリップボードが使えないときは、選んでコピーできる欄に出す
   app.window.navigator = { clipboard: { writeText: async () => { throw new Error('denied'); } } };
   songClick(app, 'copy');
   await new Promise((resolve) => setImmediate(resolve));
-  assert.match(sheetHtml(app), /<textarea class="sheet-text"[^>]*>Morning\n/);
-  app.window.navigator = {};
-  songClick(app, 'back');
+  assert.match(editorHtml(app), /<textarea class="sheet-text"[^>]*>Morning\n/);
   songClick(app, 'open', { song: 1 });
-  assert.doesNotMatch(sheetHtml(app), /sheet-text/);
+  assert.doesNotMatch(editorHtml(app), /sheet-text/);
+  app.window.navigator = {};
   songClick(app, 'copy');
-  assert.match(sheetHtml(app), /sheet-text/);
+  assert.match(editorHtml(app), /sheet-text/);
 });
 
-test('broken saved songs are skipped, and a missing open song falls back to the list', () => {
-  assert.match(sheetHtml(openApp(SONG_LOOP, [], { songs: '{not json' })), /data-act="new"/);
-  assert.doesNotMatch(sheetHtml(openApp(SONG_LOOP, [], { songs: [], settings: { songId: 5 } })), /data-sec/);
+test('broken saved songs are skipped and older section-by-section songs become one text', () => {
+  assert.match(editorHtml(openApp(SONG_LOOP, [], { songs: '{not json' })), /data-act="new"/);
+  const missing = openApp(SONG_LOOP, [], { songs: [], settings: { songId: 5 } });
+  assert.match(missing.node('score').html, /Current loop/);
+  assert.match(editorHtml(missing), /value=""/);
   const code = 'I.maj_VIm.m_IV.maj_V.dom7';
-  const app = openApp(SONG_LOOP.replace('k=0', 'k=2') + '&mel=legacy', [], {
-    settings: { songId: 1, settingsVersion: 2 },
-    songs: [null, 'x', { id: 'a', sections: [] }, {
+  const app = openApp('', [], {
+    settings: { songId: 1, settingsVersion: 2, melody: 'busy' },
+    songs: [null, 'x', { id: 'a', sections: [] }, { id: 3 }, {
       id: 1, title: 5, at: 'soon', sections: [
         { id: 1, mode: 'major', keyPc: 0, code: 'nope' },
         { id: 2, name: 'Hook', mode: 'major', keyPc: 14, code, lyrics: ['la', 3], bpm: 999, mel: 'garbage' },
         { id: 2, mode: 'major', keyPc: 0, code },
         { id: 3, mode: 'dorian', keyPc: 0, code },
+        { id: 4, mode: 'minor', keyPc: 9, chart: 'free [Am]text', bpm: 120, rhythm: 'funk' },
       ],
-    }, { id: 1, sections: [] }],
+    }, { id: 1, sections: [] }, {
+      id: 2, title: 'Next', at: 5, keyPc: 19, mode: 'minor', bpm: 300, style: 'bogus', rhythm: 'funk', chart: '# A\n[Em]x',
+    }],
   });
-  const html = sheetHtml(app);
-  assert.equal(html.match(/class="sheet" data-sec="/g).length, 1);
-  assert.match(html, /value="Hook"/);
-  assert.match(html, new RegExp(`${T.keyLabel(2, 'major')} · 90`));
-  assert.doesNotMatch(html, /class="tune"/);
-  assert.match(html, /\[D\]la \[Bm\] \[G\] \[A7\]/);
-  songType(app, 'name', 'Hook', { sec: 2 });
-  const [song, ...rest] = app.songs();
-  assert.deepEqual(rest, []);
-  assert.deepEqual([song.id, song.title], [1, '']);
-  assert.deepEqual(song.sections, [{ id: 2, name: 'Hook', keyPc: 2, mode: 'major', chart: '[D]la [Bm] [G] [A7]', bpm: 90, style: 'whole', rhythm: 'eight' }]);
-  assert.equal(hashParam(app, 'mel'), null);
+  const chart = '# Hook\n[D]la [Bm] [G] [A7]\n\n# Section 2\nfree [Am]text';
+  assert.ok(editorHtml(app).includes(`>\n${chart}</textarea>`));
+  assert.deepEqual(Array.from(app.node('score').html.matchAll(/class="score-name"><span>([^<]*)</g), (m) => m[1]), ['Hook', 'Section 2']);
+  assert.deepEqual([hashParam(app, 'k'), hashParam(app, 'm'), hashParam(app, 't'), hashParam(app, 'mel')], ['2', 'major', '90', null]);
+  songType(app, 'title', 'Hook song');
+  assert.deepEqual(app.songs().map(withoutTime), [
+    { id: 1, title: 'Hook song', keyPc: 2, mode: 'major', bpm: 90, style: 'whole', rhythm: 'eight', chart },
+    { id: 2, title: 'Next', keyPc: 7, mode: 'minor', bpm: 90, style: 'whole', rhythm: 'funk', chart: '# A\n[Em]x' },
+  ]);
+  assert.equal(app.songs()[1].at, 5);
   assert.equal(app.entries().length, 1);
 });

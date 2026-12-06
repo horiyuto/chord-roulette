@@ -6,7 +6,7 @@
   <title>Chord Roulette · Chords &amp; lyrics</title>
   <meta name="description" content="Find a chord progression and rhythm to sing over, then write your own chord sheet.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=simple-studio">
+  <link rel="stylesheet" href="style.css?v=song-text">
 </head>
 <body>
   <main class="studio">
@@ -15,35 +15,70 @@
         <h1>Chord Roulette</h1>
         <button type="button" id="viewScore" class="btn small pane-jump">View sheet ↓</button>
       </header>
-      <div class="field key-bar" role="group" aria-label="Song key">
-        <details class="touch-picker" id="keyPicker" name="loop-picker" hidden>
-          <summary>Key · <strong></strong></summary>
-          <div class="choices"></div>
-        </details>
-        <label class="label" for="key">Key</label>
-        <select id="key"></select>
-        <div class="seg" id="mode" role="group" aria-label="Mode">
-          <button type="button" data-v="major">Major</button>
-          <button type="button" data-v="minor">Minor</button>
+      <section class="song-settings" aria-label="Song settings">
+        <div class="field" role="group" aria-label="Key">
+          <details class="touch-picker" id="keyPicker" name="loop-picker" hidden>
+            <summary>Key · <strong></strong></summary>
+            <div class="choices"></div>
+          </details>
+          <label class="label" for="key">Key</label>
+          <select id="key"></select>
+          <div class="seg" id="mode" role="group" aria-label="Mode">
+            <button type="button" data-v="major">Major</button>
+            <button type="button" data-v="minor">Minor</button>
+          </div>
         </div>
-      </div>
-      <details id="loopBuilder" class="panel loop-builder" open>
-        <summary><h2>Backing loop</h2></summary>
+        <div class="field">
+          <label class="label" for="bpm">Tempo</label>
+          <input type="range" id="bpm" min="50" max="180" step="1">
+          <output id="bpmOut" for="bpm"></output>
+        </div>
+        <div class="field">
+          <details class="touch-picker" id="rhythmPicker" name="loop-picker" hidden>
+            <summary>Rhythm · <strong></strong></summary>
+            <div class="choices"></div>
+          </details>
+          <label class="label" for="rhythm">Rhythm</label>
+          <select id="rhythm">
+            <option value="none">Off</option>
+            <optgroup label="Basic">
+              <option value="eight">Straight 8ths</option>
+              <option value="sixteen">Straight 16ths</option>
+              <option value="four">Four on the floor</option>
+              <option value="half">Half-time</option>
+              <option value="shuffle">Shuffle</option>
+            </optgroup>
+            <optgroup label="Ballads">
+              <option value="ballad">Ballad</option>
+              <option value="triplet">Triplet ballad</option>
+            </optgroup>
+            <optgroup label="Dance &amp; hip-hop">
+              <option value="disco">Disco</option>
+              <option value="funk">Funk</option>
+              <option value="hiphop">Hip-hop</option>
+              <option value="trap">Trap</option>
+              <option value="reggaeton">Reggaeton</option>
+            </optgroup>
+            <optgroup label="Jazz &amp; world">
+              <option value="jazz">Jazz swing</option>
+              <option value="bossa">Bossa nova</option>
+              <option value="reggae">One-drop reggae</option>
+            </optgroup>
+          </select>
+          <button type="button" id="lockDrums" class="icon lock" aria-label="Keep rhythm on shuffle" aria-pressed="false">🔓</button>
+        </div>
+      </section>
+      <section id="loopBuilder" class="panel loop-builder" aria-labelledby="loopHeading">
+        <h2 id="loopHeading">Backing loop</h2>
         <p id="loopChords" aria-live="polite"></p>
-        <p id="loopMeta" class="note"></p>
         <div class="actions">
           <button type="button" id="roll" class="btn primary" title="Shuffle unlocked parts (R or Enter)">Shuffle</button>
           <button type="button" id="play" class="btn" title="Play (Space)">Play</button>
           <button type="button" class="btn ghost" data-act="addToSong">Add to sheet</button>
         </div>
         <details class="loop-tools">
-          <summary>Loop settings &amp; tools</summary>
+          <summary>More loop settings</summary>
           <section class="controls" aria-label="Loop settings">
-            <div class="field">
-              <label class="label" for="bpm">BPM</label>
-              <input type="range" id="bpm" min="50" max="180" step="1">
-              <output id="bpmOut" for="bpm"></output>
-            </div>
             <div class="field">
               <details class="touch-picker" id="stylePicker" name="loop-picker" hidden>
                 <summary>Style · <strong></strong></summary>
@@ -78,39 +113,6 @@
                 <button type="button" data-v="8">8</button>
               </div>
             </div>
-            <div class="field">
-              <details class="touch-picker" id="rhythmPicker" name="loop-picker" hidden>
-                <summary>Drums · <strong></strong></summary>
-                <div class="choices"></div>
-              </details>
-              <label class="label" for="rhythm">Drums</label>
-              <select id="rhythm">
-                <option value="none">Off</option>
-                <optgroup label="Basic">
-                  <option value="eight">Straight 8ths</option>
-                  <option value="sixteen">Straight 16ths</option>
-                  <option value="four">Four on the floor</option>
-                  <option value="half">Half-time</option>
-                  <option value="shuffle">Shuffle</option>
-                </optgroup>
-                <optgroup label="Ballads">
-                  <option value="ballad">Ballad</option>
-                  <option value="triplet">Triplet ballad</option>
-                </optgroup>
-                <optgroup label="Dance &amp; hip-hop">
-                  <option value="disco">Disco</option>
-                  <option value="funk">Funk</option>
-                  <option value="hiphop">Hip-hop</option>
-                  <option value="trap">Trap</option>
-                  <option value="reggaeton">Reggaeton</option>
-                </optgroup>
-                <optgroup label="Jazz &amp; world">
-                  <option value="jazz">Jazz swing</option>
-                  <option value="bossa">Bossa nova</option>
-                  <option value="reggae">One-drop reggae</option>
-                </optgroup>
-              </select>
-            </div>
           </section>
 
           <section class="parts" aria-label="Parts">
@@ -123,7 +125,6 @@
             <div class="part" id="drumsPart" role="group" aria-label="Drums">
               <span class="part-icon" title="Drums" aria-hidden="true">🥁</span>
               <button type="button" id="newDrums" class="icon" aria-label="New drums" title="New drum pattern (D)">🎲</button>
-              <button type="button" id="lockDrums" class="icon lock" aria-label="Lock drums" aria-pressed="false">🔓</button>
               <button type="button" id="muteDrums" class="icon mute" aria-label="Mute drums" aria-pressed="false">🔊</button>
             </div>
           </section>
@@ -190,7 +191,7 @@
             <p>Inspired by <a href="https://github.com/liotier/AkaiMPC" target="_blank" rel="noopener">liotier/AkaiMPC</a> (Unlicense)</p>
           </details>
         </details>
-      </details>
+      </section>
 
       <section class="panel song-workspace" aria-labelledby="songsHeading">
         <h2 id="songsHeading" tabindex="-1">Song editor</h2>
@@ -211,6 +212,6 @@
 
   <script src="js/theory.js?v=sheet"></script>
   <script src="js/audio.js?v=sheet"></script>
-  <script src="js/app.js?v=simple-studio"></script>
+  <script src="js/app.js?v=song-text"></script>
 </body>
 </html>
