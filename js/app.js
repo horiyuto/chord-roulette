@@ -22,12 +22,10 @@
     bars: 4,
     rhythm: 'eight',
     color: 'mix',
-    outside: '0.2',
+    outside: '0',
     feel: 'balanced',
     startTonic: false,
-    randomKey: true,
     lockDrums: false,
-    settingsVersion: 2,
     minorRef: 'tonic',
     historyFilter: 'all',
     songId: 0,
@@ -35,7 +33,6 @@
 
   const storedSettings = loadJson(STORE_SETTINGS, {});
   const state = Object.assign({}, defaults, storedSettings);
-  if ((storedSettings.settingsVersion || 1) < 2) state.randomKey = true;
   if (!Object.hasOwn(T.FEELS, state.feel)) state.feel = defaults.feel;
   state.chords = [];
   state.bars = BAR_COUNTS.includes(Number(state.bars)) ? Number(state.bars) : 4;
@@ -128,7 +125,6 @@
     render(false, i);
   }
 
-  // 大きな 🎲: 固定していないパートだけを変える
   function roll() {
     if (chordsLocked && state.lockDrums) {
       toast('All parts locked');
@@ -136,7 +132,6 @@
     }
     const before = snapshot();
     if (!chordsLocked) {
-      randomizeKey();
       state.chords = T.generate(options(), state.chords, state.locks);
     }
     if (!state.lockDrums) shuffleDrums();
@@ -167,6 +162,7 @@
 
   function newDrums() {
     shuffleDrums();
+    renderLoopMeta();
     updateHash();
     saveSettings();
     const option = Array.from($('rhythm').options).find((o) => o.value === state.rhythm);
@@ -191,14 +187,9 @@
 
   function newProgression() {
     state.locks = Array.from({ length: state.bars }, () => false);
-    randomizeKey();
     state.chords = T.generate(options(), [], []);
     resetUndo();
     render(true);
-  }
-
-  function randomizeKey() {
-    if (state.randomKey) setKey(Math.floor(Math.random() * 12));
   }
 
   function setKey(keyPc) {
@@ -319,9 +310,14 @@
     $('bpm').value = state.bpm;
     $('bpmOut').textContent = state.bpm;
     $('startTonic').checked = state.startTonic;
-    $('randomKey').checked = state.randomKey;
     $('minorRef').closest('.field').hidden = state.mode !== 'minor';
     ['key', 'style', 'rhythm'].forEach(renderTouchPicker);
+    renderLoopMeta();
+  }
+
+  function renderLoopMeta() {
+    const rhythm = Array.from($('rhythm').options).find((o) => o.value === state.rhythm);
+    $('loopMeta').textContent = `${state.bpm} BPM · ${state.rhythm === 'none' ? 'Drums off' : rhythm.textContent}`;
   }
 
   const cap = (part) => part[0].toUpperCase() + part.slice(1);
@@ -349,6 +345,7 @@
     const box = $('bars');
     box.dataset.count = String(state.chords.length);
     const ns = names(state.chords);
+    $('loopChords').textContent = ns.join(' · ');
     const rs = romans(state.chords);
     box.innerHTML = '';
     state.chords.forEach((c, i) => {
@@ -423,7 +420,10 @@
         saveJson(STORE_HISTORY, saved);
         renderHistory();
       });
-      li.querySelector('.load').addEventListener('click', () => loadEntry(h));
+      li.querySelector('.load').addEventListener('click', () => {
+        loadEntry(h);
+        rememberSongKey();
+      });
       box.appendChild(li);
     });
   }
@@ -496,11 +496,13 @@
   function cleanSong(x) {
     if (!x || typeof x !== 'object' || !Number.isInteger(x.id) || !Array.isArray(x.sections)) return null;
     const ids = new Set();
+    const sections = x.sections.map(cleanSection).filter((s) => s && !ids.has(s.id) && ids.add(s.id));
+    const key = Number.isInteger(x.keyPc) && ['major', 'minor'].includes(x.mode) ? x : sections[0] || state;
     return {
       id: x.id,
       title: typeof x.title === 'string' ? x.title : '',
       at: Number(x.at) || 0,
-      sections: x.sections.map(cleanSection).filter((s) => s && !ids.has(s.id) && ids.add(s.id)),
+      keyPc: T.mod(key.keyPc, 12), mode: key.mode, sections,
     };
   }
 
@@ -515,6 +517,42 @@
     const saved = saveJson(STORE_SONGS, songs);
     if (!saved) toast("Couldn't save in this browser");
     return saved;
+  }
+
+  function createSong() {
+    const song = { id: nextId(songs), title: '', at: 0, keyPc: state.keyPc, mode: state.mode, sections: [] };
+    songs.push(song);
+    return song;
+  }
+
+  function sameKey(source) {
+    return source.keyPc === state.keyPc && source.mode === state.mode;
+  }
+
+  function rememberSongKey() {
+    const song = openSong();
+    if (!song || sameKey(song)) return;
+    if (playingSection) togglePlay();
+    song.keyPc = state.keyPc;
+    song.mode = state.mode;
+    for (const sec of song.sections) {
+      if (sec.chart.match(chordMark)) continue;
+      sec.keyPc = song.keyPc;
+      sec.mode = song.mode;
+      const editor = $('songs').querySelector(`.sheet[data-sec="${sec.id}"]`);
+      if (editor) {
+        editor.querySelector('.chord-palette').innerHTML = chordPaletteHtml(sec);
+        editor.querySelector('.section-meta').textContent = sectionMeta(sec);
+      }
+    }
+    saveSongs(song);
+  }
+
+  function restoreSongKey(song) {
+    if (!song || sameKey(song)) return;
+    state.keyPc = song.keyPc;
+    state.mode = song.mode;
+    newProgression();
   }
 
   function backingSettings() {
@@ -563,9 +601,8 @@
           <span class="song-meta">${n} ${n === 1 ? 'section' : 'sections'}${s.at ? ` · ${formatDate(s.at)}` : ''}</span>
         </button></li>`;
     }).join('');
-    return `<button type="button" class="btn primary" data-act="new" title="Start a songwriting note">＋ New song</button>
-      ${items ? `<ol class="song-list">${items}</ol>` : ''}
-      ${items ? '' : '<p class="song-empty">Start with your lyrics, or add a loop from above.</p>'}
+    return `<button type="button" class="btn" data-act="new">New song</button>
+      ${items ? `<details class="library"><summary>Saved songs (${songs.length})</summary><ol class="song-list">${items}</ol></details>` : ''}
       <p class="note">Saved in this browser only.</p>`;
   }
 
@@ -582,23 +619,31 @@
     }).join('');
   }
 
+  function chordPaletteHtml(sec) {
+    const common = T.diatonicChords(sec.mode, 'triad').map((c) => T.chordName(sec.keyPc, sec.mode, c));
+    return common.map((label) => `<button type="button" class="btn small" data-act="insert" data-label="${label}" aria-label="Insert ${label}">${label}</button>`).join('');
+  }
+
+  const sectionMeta = (sec) => `${T.keyLabel(sec.keyPc, sec.mode)} · ${sec.bpm} BPM`;
+
   function sectionHtml(sec, k, count, editing) {
     const name = esc(sectionName(sec, k));
-    const tool = (act, symbol, title, off) => `<button type="button" class="icon" data-act="${act}" title="${title}" aria-label="${title}: ${name}"${off ? ' disabled' : ''}>${symbol}</button>`;
-    const common = T.diatonicChords(sec.mode, 'triad').map((c) => T.chordName(sec.keyPc, sec.mode, c));
-    const buttons = common.map((label) => `<button type="button" class="btn small" data-act="insert" data-label="${label}" aria-label="Insert ${label}">${label}</button>`).join('');
+    const tool = (act, label, off) => `<button type="button" class="btn small" data-act="${act}"${off ? ' disabled' : ''}>${label}</button>`;
     const active = playingSection === sec;
     return `<section class="sheet" data-sec="${sec.id}">
-        <div class="sheet-head">
-          <input type="text" class="sec-name" data-field="name" value="${esc(sec.name)}" placeholder="Section ${k + 1}" aria-label="Section name" maxlength="40" autocomplete="off">
-          <span class="sec-key">${T.keyLabel(sec.keyPc, sec.mode)} · ${sec.bpm} BPM</span>
-          <span class="tools">${tool('load', active ? '■' : '▶', active ? 'Stop section' : 'Play section')}${tool('replace', '📥', 'Replace chords with current loop')}${tool('up', '↑', 'Move up', k === 0)}${tool('down', '↓', 'Move down', k === count - 1)}${tool('remove', '✕', 'Remove section')}</span>
-        </div>
-        <details class="chart-editor"${editing ? ' open' : ''}><summary>Edit lyrics &amp; chords</summary>
+        <details class="chart-editor"${editing ? ' open' : ''}><summary><span class="section-label">${name}</span></summary>
           <textarea class="chart-source" data-field="chart" aria-label="Lyrics and chords: ${name}" rows="3" placeholder="[C]Lyrics [Am]go here">
 ${esc(sec.chart)}</textarea>
-          <p class="note">Insert a chord at the cursor, or type it in brackets.</p>
-          <div class="chord-palette" role="group" aria-label="Insert a chord">${buttons}</div>
+          ${tool('load', active ? 'Stop section' : 'Play section')}
+          <details class="editor-tools"><summary>Insert chord</summary>
+            <div class="chord-palette" role="group" aria-label="Insert a chord">${chordPaletteHtml(sec)}</div>
+            <p class="note">Or type a chord in brackets, like [C].</p>
+          </details>
+          <details class="editor-tools"><summary>Section options</summary>
+            <label class="field">Name <input type="text" class="sec-name" data-field="name" value="${esc(sec.name)}" placeholder="Section ${k + 1}" maxlength="40" autocomplete="off"></label>
+            <p class="note section-meta">${sectionMeta(sec)}</p>
+            <div class="song-actions">${tool('replace', 'Replace chords with loop')}${tool('up', 'Move up', k === 0)}${tool('down', 'Move down', k === count - 1)}${tool('remove', 'Remove section')}</div>
+          </details>
         </details>
       </section>`;
   }
@@ -606,8 +651,7 @@ ${esc(sec.chart)}</textarea>
   function scoreHtml(song) {
     if (!song) {
       return `<h3 class="score-title">Current loop</h3>
-        <div class="loop-score">${chartHtml(chartFromLoop(names(state.chords)))}</div>
-        <p class="note">Add this loop to a song to write lyrics.</p>`;
+        <div class="loop-score">${chartHtml(chartFromLoop(names(state.chords)))}</div>`;
     }
     const sections = song.sections.map((sec, k) => `<section class="score-section" data-sec="${sec.id}">
         <h4 class="score-name">${esc(sectionName(sec, k))}</h4>
@@ -623,8 +667,10 @@ ${esc(sec.chart)}</textarea>
       <div class="song-head">
         <button type="button" class="icon" data-act="back" title="All songs" aria-label="All songs">←</button>
         <input type="text" class="song-title" data-field="title" value="${esc(song.title)}" placeholder="Untitled" aria-label="Song title" maxlength="80" autocomplete="off">
-        <button type="button" class="icon" data-act="copy" title="Copy chord sheet" aria-label="Copy chord sheet">📋</button>
-        <button type="button" class="icon" data-act="deleteSong" title="Delete song" aria-label="Delete song">🗑</button>
+        <details class="song-options"><summary>Song options</summary>
+          <div class="song-actions"><button type="button" class="btn small" data-act="copy">Copy sheet</button>
+          <button type="button" class="btn small" data-act="deleteSong">Delete song</button></div>
+        </details>
       </div>
       ${text ? `<textarea class="sheet-text" readonly rows="8" aria-label="Chord sheet">${esc(text)}</textarea>` : ''}
       ${sections}
@@ -650,6 +696,7 @@ ${esc(sec.chart)}</textarea>
     if (playingSection && id !== state.songId) togglePlay();
     if (id !== state.songId) $('scorePane').scrollTop = 0;
     state.songId = id;
+    restoreSongKey(openSong());
     saveSettings();
     renderSongs(null, editId);
   }
@@ -662,11 +709,7 @@ ${esc(sec.chart)}</textarea>
   }
 
   function addLoopToSong(song) {
-    let target = song;
-    if (!target) {
-      target = { id: nextId(songs), title: '', at: 0, sections: [] };
-      songs.push(target);
-    }
+    const target = song || createSong();
     const sec = addSection(target, chartFromLoop(names(state.chords)));
     const stored = saveSongs(target);
     openSongView(target.id, sec.id);
@@ -678,8 +721,7 @@ ${esc(sec.chart)}</textarea>
 
   function songAction(act, btn, song, sec) {
     if (act === 'new') {
-      const fresh = { id: nextId(songs), title: '', at: 0, sections: [] };
-      songs.push(fresh);
+      const fresh = createSong();
       const verse = addSection(fresh, '');
       saveSongs(fresh);
       openSongView(fresh.id, verse.id);
@@ -722,7 +764,8 @@ ${esc(sec.chart)}</textarea>
       if (!chords.length) return toast('Add a chord in brackets to play this section');
       if (!chords.every(Boolean)) return toast('This sheet contains a chord that cannot be played');
       if (A.Player.playing) togglePlay();
-      const entry = builderEntry(sec, chords);
+      // 別のキーで書いたセクションの試聴は、次の提案に使うキーを変えない。
+      const entry = sameKey(sec) && builderEntry(sec, chords);
       if (entry) {
         state.bpm = sec.bpm;
         state.rhythm = sec.rhythm;
@@ -813,7 +856,10 @@ ${esc(sec.chart)}</textarea>
         const score = output.querySelector(`.score-section[data-sec="${sec.id}"]`);
         if (field === 'name') {
           sec.name = value;
-          score.querySelector('.score-name').textContent = sectionName(sec, song.sections.indexOf(sec));
+          const name = sectionName(sec, song.sections.indexOf(sec));
+          score.querySelector('.score-name').textContent = name;
+          holder.querySelector('.section-label').textContent = name;
+          holder.querySelector('.chart-source').setAttribute('aria-label', `Lyrics and chords: ${name}`);
         } else if (field === 'chart') {
           if (playingSection === sec && String(sec.chart.match(chordMark)) !== String(value.match(chordMark))) togglePlay();
           sec.chart = value;
@@ -834,6 +880,7 @@ ${esc(sec.chart)}</textarea>
       if (e.key !== STORE_SONGS) return;
       if (playingSection) togglePlay();
       songs = loadSongs();
+      restoreSongKey(openSong());
       renderSongs();
     });
   }
@@ -884,15 +931,12 @@ ${esc(sec.chart)}</textarea>
   function renderPlayback() {
     const play = $('play');
     const action = A.Player.playing ? 'Stop' : 'Play';
-    play.textContent = A.Player.playing ? '■' : '▶';
-    play.setAttribute('aria-label', action);
+    play.textContent = action;
     play.title = `${action} (Space)`;
     play.classList.toggle('playing', A.Player.playing);
     document.querySelectorAll('#songs [data-act="load"]').forEach((btn) => {
       const active = playingSection && Number(btn.closest('[data-sec]').dataset.sec) === playingSection.id;
-      btn.textContent = active ? '■' : '▶';
-      btn.title = active ? 'Stop section' : 'Play section';
-      btn.setAttribute('aria-label', `${btn.title}: ${btn.closest('[data-sec]').querySelector('.sec-name').value}`);
+      btn.textContent = active ? 'Stop section' : 'Play section';
     });
   }
 
@@ -948,12 +992,14 @@ ${esc(sec.chart)}</textarea>
     bindPicker('key', (value) => {
       const before = snapshot();
       setKey(Number(value));
+      rememberSongKey();
       pushUndo(before);
       render(false, null);
     });
     bindSeg('mode', (v) => {
       if (v === state.mode) return;
       state.mode = v;
+      rememberSongKey();
       newProgression();
       toast(`New loop: ${T.keyLabel(state.keyPc, state.mode)}`);
     });
@@ -966,6 +1012,7 @@ ${esc(sec.chart)}</textarea>
     $('bpm').addEventListener('input', (e) => {
       state.bpm = Number(e.target.value);
       $('bpmOut').textContent = state.bpm;
+      renderLoopMeta();
     });
     $('bpm').addEventListener('change', () => {
       updateHash();
@@ -975,6 +1022,7 @@ ${esc(sec.chart)}</textarea>
       bindPicker(id, (value) => {
         state[id] = value;
         renderTouchPicker(id);
+        renderLoopMeta();
         updateHash();
         saveSettings();
       });
@@ -985,8 +1033,9 @@ ${esc(sec.chart)}</textarea>
     bindSeg('minorRef', (v) => { state.minorRef = v; render(false, null); });
     bindSeg('historyFilter', (v) => { state.historyFilter = v; renderSeg('historyFilter', v); renderHistory(); saveSettings(); });
 
-    ['startTonic', 'randomKey'].forEach((id) => {
-      $(id).addEventListener('change', (e) => { state[id] = e.target.checked; saveSettings(); });
+    $('startTonic').addEventListener('change', (e) => {
+      state.startTonic = e.target.checked;
+      saveSettings();
     });
 
     $('bars').addEventListener('click', (e) => {
@@ -1042,6 +1091,7 @@ ${esc(sec.chart)}</textarea>
 
     window.addEventListener('hashchange', () => {
       if (readHash()) {
+        rememberSongKey();
         resetUndo();
         render(true);
       }
@@ -1073,12 +1123,21 @@ ${esc(sec.chart)}</textarea>
   }
 
   function init() {
-    songs = loadSongs();
     if (!['major', 'minor'].includes(state.mode)) state.mode = 'major';
     state.keyPc = T.mod(Number(state.keyPc) || 0, 12);
+    songs = loadSongs();
+    const song = openSong();
     if (!readHash()) {
-      randomizeKey();
+      if (song) {
+        state.keyPc = song.keyPc;
+        state.mode = song.mode;
+      } else if (!Number.isInteger(storedSettings.keyPc)) {
+        state.keyPc = Math.floor(Math.random() * 12);
+      }
       state.chords = T.generate(options(), [], []);
+    } else if (song && !sameKey(song)) {
+      // 別キーの共有リンクを開いても、編集中だった曲のキーは上書きしない。
+      state.songId = 0;
     }
     resetUndo();
     bind();

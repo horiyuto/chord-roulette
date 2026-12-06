@@ -74,13 +74,12 @@ function openApp(hash, entries, { random = Math.random, theory = T, settings, so
   };
 }
 
-test('playback button keeps its symbol, tooltip and accessible action in sync', () => {
+test('playback button names the current action on screen and in its shortcut hint', () => {
   const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', []);
   const play = app.node('play');
-  for (const [symbol, action] of [['■', 'Stop'], ['▶', 'Play']]) {
+  for (const action of ['Stop', 'Play']) {
     play.click();
-    assert.equal(play.textContent, symbol);
-    assert.equal(play['aria-label'], action);
+    assert.equal(play.textContent, action);
     assert.equal(play.title, `${action} (Space)`);
   }
 });
@@ -232,7 +231,6 @@ test('小節ごとに前のコードへ戻せて、ほかの小節はそのま�
   assert.ok(undoDisabled(1));
   assert.equal(app.entries()[0].keyPc, 2);
 
-  app.node('randomKey').change({ target: { checked: false } });
   click(0, '.lock');
   let before;
   for (let n = 0; n < 20; n++) {
@@ -251,15 +249,13 @@ test('小節ごとに前のコードへ戻せて、ほかの小節はそのま�
   bars.children.forEach((_, i) => assert.ok(undoDisabled(i)));
 });
 
-test('ランダムなキー変更だけでも、その小節の元のコードと音へ戻せる', () => {
+test('移調前のコードと音へ小節ごとに戻せる', () => {
   const code = 'I.maj_IV.maj_V.dom7_IIm.m';
   const app = openApp(`#m=major&k=0&c=${code}&t=120`, [], { random: () => 0.5 });
   const original = app.names();
   assert.deepEqual(original, ['C', 'F', 'G7', 'Dm']);
 
-  app.node('startTonic').change({ target: { checked: true } });
-  app.node('color').click({ target: { closest: () => ({ dataset: { v: 'triad' } }) } });
-  app.node('roll').click();
+  app.node('key').change({ target: { value: '6' } });
   assert.equal(app.entries()[0].keyPc, 6);
   assert.equal(app.entries()[0].code.split('_')[0], code.split('_')[0]);
   const rolled = app.names();
@@ -283,26 +279,18 @@ test('ランダムなキー変更だけでも、その小節の元のコード�
   assert.equal(app.entries()[0].keyPc, 6);
 });
 
-test('コードとキーが同時に変わる全体提案を重ねても、選んだ小節だけ順に戻せる', () => {
-  const keys = [6, 2];
-  const app = openApp('#m=major&k=0&c=I.maj_IV.maj_V.dom7_IIm.m&t=90', [], {
-    random: () => keys.shift() / 12, settings: { lockDrums: true },
-  });
-  const versions = [app.names()];
-  app.node('roll').click();
-  versions.push(app.names());
-  app.node('roll').click();
-  const latest = app.names();
-  let name = latest[0];
-  for (const previous of versions.reverse()) {
-    if (previous[0] === name) continue;
-    app.clickBar(0, '.undo');
-    assert.deepEqual(app.names(), [previous[0], ...latest.slice(1)]);
-    assert.equal(app.entries()[0].keyPc, 2);
-    name = previous[0];
+test('初回だけランダムに選び、以前のランダムキー設定があっても以降の提案と再訪でキーを保つ', () => {
+  const app = openApp('', [], { random: () => 0.5, settings: { randomKey: true } });
+  assert.equal(app.node('key').value, '6');
+  app.node('key').change({ target: { value: '0' } });
+  app.node('mode').click({ target: { closest: () => ({ dataset: { v: 'minor' } }) } });
+  app.node('barCount').click({ target: { closest: () => ({ dataset: { v: '8' } }) } });
+  for (const id of ['roll', 'newChords', 'newDrums', 'roll']) {
+    app.node(id).click();
+    assert.deepEqual([hashParam(app, 'k'), hashParam(app, 'm')], ['0', 'minor']);
   }
-  assert.equal(app.names()[0], 'C');
-  assert.ok(/ disabled>↶/.test(app.node('bars').children[0].html));
+  const again = openApp('', [], { random: () => 0.75, settings: app.settings() });
+  assert.deepEqual([hashParam(again, 'k'), hashParam(again, 'm')], ['0', 'minor']);
 });
 
 test('キー変更・1小節の変更を重ねても、小節ごとに表示されていた順に戻せる', () => {
@@ -333,10 +321,9 @@ test('キー変更・1小節の変更を重ねても、小節ごとに表示さ�
   app.node('bars').children.forEach((card) => assert.ok(/ disabled>↶/.test(card.html)));
 });
 
-test('固定は度数ではなくコードそのものを、ランダム・手動のキー変更後も保つ', () => {
-  const keys = [0, 6, 2];
+test('固定は度数ではなくコードそのものを、キー変更・再提案後も保つ', () => {
   const app = openApp('#m=major&k=9&c=I.M7_IV.M7_V.sus47_IIm.m7&t=119', [], {
-    random: () => keys.shift() / 12, settings: { lockDrums: true },
+    settings: { lockDrums: true },
   });
   const original = app.names();
   assert.equal(original[0], 'AM7');
@@ -344,6 +331,7 @@ test('固定は度数ではなくコードそのものを、ランダム・手�
   app.clickBar(2, '.lock');
 
   for (const key of [0, 6]) {
+    app.node('key').change({ target: { value: String(key) } });
     app.node('roll').click();
     assert.equal(app.entries()[0].keyPc, key);
     assert.equal(app.names()[0], original[0]);
@@ -360,7 +348,7 @@ test('固定は度数ではなくコードそのものを、ランダム・手�
   app.clickBar(1, '.lock');
   app.clickBar(3, '.lock');
   app.node('roll').click();
-  assert.equal(app.entries()[0].keyPc, 2);
+  assert.equal(app.entries()[0].keyPc, 6);
   assert.deepEqual(app.names(), before);
   app.node('key').change({ target: { value: '4' } });
   assert.equal(app.entries()[0].keyPc, 4);
@@ -539,8 +527,8 @@ test('sections can be moved and replaced without losing lyrics; playback restore
   );
 
   songClick(app, 'load', { sec: 2 });
-  assert.deepEqual(app.names(), chorus);
-  assert.deepEqual([hashParam(app, 'm'), hashParam(app, 'k'), hashParam(app, 't')], ['minor', '9', '120']);
+  assert.deepEqual(app.names(), ['G', 'C'], 'auditioning another key leaves the current proposal untouched');
+  assert.deepEqual([hashParam(app, 'm'), hashParam(app, 'k'), hashParam(app, 't')], ['major', '7', '100']);
   assert.equal(app.window.ChordAudio.Player.playing, true);
   const backing = app.window.ChordAudio.Player.getState();
   assert.deepEqual([backing.style, backing.rhythm, backing.bpm], ['arp', 'bossa', 120]);
@@ -579,6 +567,39 @@ test('the page-wide score follows loop ideas until a song is open, without repla
   assert.deepEqual(labels(), app.names());
   songClick(app, 'open', { song: 1 });
   assert.equal(app.node('score').html, score);
+});
+
+test('次のセクションは曲のキーを使い、別の曲や共有ループを試した後も元の曲のキーを復元する', () => {
+  const app = openApp(SONG_LOOP, []);
+  songClick(app, 'addToSong');
+  const verse = app.songs()[0].sections[0];
+  songClick(app, 'blank');
+  songType(app, 'chart', 'まだ歌詞だけ', { sec: 2 });
+  app.node('key').change({ target: { value: '2' } });
+  app.node('mode').click({ target: { closest: () => ({ dataset: { v: 'minor' } }) } });
+  songClick(app, 'build');
+  app.node('roll').click();
+  const nextChart = app.names().map((name) => `[${name}]`).join(' ');
+  songClick(app, 'addToSong');
+  const song = app.songs()[0];
+  const key = ({ keyPc, mode }) => [keyPc, mode];
+  assert.deepEqual(key(song), [2, 'minor']);
+  assert.deepEqual(song.sections[0], verse, 'written chords are not transposed');
+  assert.deepEqual(song.sections.slice(1).map(key), [[2, 'minor'], [2, 'minor']]);
+  assert.deepEqual(song.sections.slice(1).map((s) => s.chart), ['まだ歌詞だけ', nextChart]);
+
+  const shared = openApp(SONG_LOOP, [], { songs: [song], settings: app.settings() });
+  assert.equal(shared.settings().songId, 0, 'opening a conflicting shared key does not overwrite the saved song');
+  assert.deepEqual(shared.songs()[0], song);
+  songClick(shared, 'new');
+  songClick(shared, 'back');
+  songClick(shared, 'open', { song: song.id });
+  songClick(shared, 'build');
+  shared.node('roll').click();
+  songClick(shared, 'addToSong');
+  assert.deepEqual(key(shared.songs()[0].sections.at(-1)), [2, 'minor']);
+  const again = openApp('', [], { songs: shared.songs(), settings: { songId: song.id, keyPc: 7, mode: 'major' } });
+  assert.deepEqual([hashParam(again, 'k'), hashParam(again, 'm')], ['2', 'minor']);
 });
 
 test('📋 copies a chord sheet with chords before lyrics and a link that reopens each loop', async () => {
@@ -623,7 +644,7 @@ test('broken saved songs are skipped, and a missing open song falls back to the 
   assert.match(sheetHtml(openApp(SONG_LOOP, [], { songs: '{not json' })), /data-act="new"/);
   assert.doesNotMatch(sheetHtml(openApp(SONG_LOOP, [], { songs: [], settings: { songId: 5 } })), /data-sec/);
   const code = 'I.maj_VIm.m_IV.maj_V.dom7';
-  const app = openApp(SONG_LOOP + '&mel=legacy', [], {
+  const app = openApp(SONG_LOOP.replace('k=0', 'k=2') + '&mel=legacy', [], {
     settings: { songId: 1, settingsVersion: 2 },
     songs: [null, 'x', { id: 'a', sections: [] }, {
       id: 1, title: 5, at: 'soon', sections: [
