@@ -402,5 +402,69 @@
     chordAt(previewBus, voicing, bass, ctx.currentTime + 0.02, 1.6);
   }
 
-  global.ChordAudio = { Player, preview, drumEvents, styleEvents };
+  // 16bit PCM の WAV（ヘッダー 44 バイト + 各チャンネルを交互に並べたサンプル）
+  function encodeWav(buffer) {
+    const channels = buffer.numberOfChannels;
+    const frames = buffer.length;
+    const data = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
+    const bytes = frames * channels * 2;
+    const view = new DataView(new ArrayBuffer(44 + bytes));
+    const text = (at, s) => Array.from(s).forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+    text(0, 'RIFF');
+    view.setUint32(4, 36 + bytes, true);
+    text(8, 'WAVE');
+    text(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, channels, true);
+    view.setUint32(24, buffer.sampleRate, true);
+    view.setUint32(28, buffer.sampleRate * channels * 2, true);
+    view.setUint16(32, channels * 2, true);
+    view.setUint16(34, 16, true);
+    text(36, 'data');
+    view.setUint32(40, bytes, true);
+    let at = 44;
+    for (let i = 0; i < frames; i++) {
+      for (let c = 0; c < channels; c++) {
+        const s = Math.max(-1, Math.min(1, data[c][i])) || 0;
+        view.setInt16(at, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+        at += 2;
+      }
+    }
+    return view.buffer;
+  }
+
+  // 曲を頭から 1 回だけ鳴らした伴奏を WAV にする（1 コード = 1 小節、最後は余韻を残す）。
+  // 音を作る関数は共通の ctx を使うので、予約する間だけ録音用の ctx に差し替える。
+  const RENDER_RATE = 44100;
+  const RENDER_TAIL = 2;
+  function renderSong(song) {
+    const Offline = global.OfflineAudioContext;
+    if (!Offline || !song.voicings.length) return Promise.reject(new Error('Nothing to render'));
+    const beat = 60 / song.bpm;
+    const seconds = song.voicings.length * 4 * beat + RENDER_TAIL;
+    const offline = new Offline(1, Math.ceil(seconds * RENDER_RATE), RENDER_RATE);
+    const live = { ctx, master, noiseBuffer };
+    try {
+      ctx = offline;
+      noiseBuffer = null;
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -18;
+      comp.ratio.value = 4;
+      master = ctx.createGain();
+      master.gain.value = 0.6;
+      master.connect(comp).connect(ctx.destination);
+      const bus = newBus();
+      song.voicings.forEach((voicing, bar) => {
+        const t = bar * 4 * beat;
+        scheduleBar(bus, song.style, voicing, song.bass[bar], t, beat);
+        scheduleDrums(bus, song.rhythm, bar, t, beat);
+      });
+    } finally {
+      ({ ctx, master, noiseBuffer } = live);
+    }
+    return offline.startRendering().then((buffer) => new Blob([encodeWav(buffer)], { type: 'audio/wav' }));
+  }
+
+  global.ChordAudio = { Player, preview, drumEvents, styleEvents, encodeWav, renderSong };
 })(window);

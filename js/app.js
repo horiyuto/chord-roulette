@@ -581,8 +581,8 @@
     return [song.title || 'Untitled', songMeta(song), '', song.chart.replace(/\s+$/, '')].join('\n');
   }
 
-  function copySheet(song) {
-    const text = sheetText(song);
+  // クリップボードが使えないときは、コピー用のテキストを表示して選択しておく
+  function copyText(text, done) {
     const clip = window.navigator && window.navigator.clipboard;
     const showText = () => {
       renderSongs(text);
@@ -593,7 +593,96 @@
       showText();
       return;
     }
-    Promise.resolve().then(() => clip.writeText(text)).then(() => toast('Chord sheet copied'), showText);
+    Promise.resolve().then(() => clip.writeText(text)).then(() => toast(done), showText);
+  }
+
+  // ---- Suno へ渡す ----
+  // Suno は [ ] をセクション名として読むので、歌詞からはコードを消し、見出しを [Verse] などにする
+  const SUNO_SECTIONS = [
+    ['ラスサビ', 'Final Chorus'], ['大サビ', 'Final Chorus'], ['サビ', 'Chorus'],
+    ['Aメロ', 'Verse'], ['Bメロ', 'Pre-Chorus'], ['Cメロ', 'Bridge'],
+    ['イントロ', 'Intro'], ['間奏', 'Interlude'], ['アウトロ', 'Outro'],
+  ];
+  const SUNO_RHYTHM = {
+    eight: 'pop rock', sixteen: 'pop, 16th-note groove', four: 'dance pop, four-on-the-floor', half: 'half-time groove',
+    shuffle: 'shuffle', ballad: 'ballad', triplet: 'triplet-feel ballad', disco: 'disco', funk: 'funk',
+    hiphop: 'hip-hop', trap: 'trap', reggaeton: 'reggaeton', jazz: 'jazz swing', bossa: 'bossa nova', reggae: 'reggae',
+  };
+  const SUNO_SOUND = { pad: 'synth pad', strum: 'acoustic guitar', alberti: 'classical piano' };
+
+  function sunoTag(name) {
+    const plain = name.normalize('NFKC').replace(/[\[\]]/g, '').trim();
+    const hit = SUNO_SECTIONS.find(([ja]) => plain.toLowerCase().startsWith(ja.toLowerCase()));
+    if (!hit) return plain;
+    const rest = plain.slice(hit[0].length).trim();
+    return rest ? `${hit[1]} ${rest}` : hit[1];
+  }
+
+  function sunoLyrics(song) {
+    let sung = false;
+    const blocks = songParts(song.chart).map((part, k) => {
+      const lines = [];
+      part.text.split('\n').forEach((line) => {
+        const words = line.replace(chordMark, '').replace(/[\[\]]/g, '').replace(/[ \t]+/g, ' ').trim();
+        if (words) lines.push(words);
+        else if (!line.trim() && lines.length && lines[lines.length - 1]) lines.push('');
+      });
+      while (lines.length && !lines[lines.length - 1]) lines.pop();
+      if (lines.length) sung = true;
+      return (k ? [`[${sunoTag(part.name)}]`] : []).concat(lines).join('\n');
+    }).filter(Boolean);
+    return sung ? blocks.join('\n\n') : '';
+  }
+
+  function sunoStyle(song) {
+    return [
+      SUNO_RHYTHM[song.rhythm], SUNO_SOUND[song.style] || 'piano', song.rhythm === 'none' && 'no drums',
+      `${song.bpm} BPM`, T.keyLabel(song.keyPc, song.mode),
+    ].filter(Boolean).join(', ');
+  }
+
+  // 曲（または 1 つの見出しの部分）のコードを伴奏の音に直す。読めないコードがあれば知らせて null を返す
+  function songBacking(song, part) {
+    const labels = song ? playLabels(song, part) : [];
+    if (!labels.length) {
+      toast(`Add a chord in brackets to play this ${part == null ? 'song' : 'section'}`);
+      return null;
+    }
+    const chords = labels.map((label) => T.parseChordName(song.keyPc, song.mode, label));
+    const bad = labels.find((_, i) => !chords[i]);
+    if (bad) {
+      toast(`Can't play [${bad}]`);
+      return null;
+    }
+    return {
+      labels, voicings: T.voiceProgression(song.keyPc, chords, true), bass: chords.map((c) => T.bassNote(song.keyPc, c)),
+    };
+  }
+
+  // 書き出し中はボタンを押せなくして「Making WAV…」と出す（長い曲だと数秒〜数十秒かかる）
+  function downloadBacking(song, btn) {
+    const backing = songBacking(song, null);
+    if (!backing) return;
+    const label = btn.textContent;
+    const finish = (message) => {
+      btn.disabled = false;
+      btn.textContent = label;
+      toast(message);
+    };
+    btn.disabled = true;
+    btn.textContent = 'Making WAV…';
+    const sound = { bpm: song.bpm, style: song.style, rhythm: song.rhythm, voicings: backing.voicings, bass: backing.bass };
+    Promise.resolve().then(() => A.renderSong(sound)).then((blob) => {
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${(song.title.trim() || 'Untitled').replace(/[\\/:*?"<>|]+/g, '_')} - backing.wav`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+      finish('Backing track saved');
+    }, () => finish("Couldn't make the backing track in this browser"));
   }
 
   function chartHtml(chart) {
@@ -644,6 +733,14 @@
       <p class="note">Saved in this browser only.</p>`;
   }
 
+  function sunoHtml() {
+    const tool = (act, label) => `<button type="button" class="btn small" data-act="${act}">${label}</button>`;
+    return `<details class="song-menu"><summary>Make it a song with Suno</summary><div class="suno-body">
+        <div class="song-actions">${tool('downloadWav', 'Download backing (WAV)')}${tool('copyLyrics', 'Copy lyrics')}${tool('copyStyle', 'Copy style')}</div>
+        <p class="note">In <a href="https://suno.com/create" target="_blank" rel="noopener">Suno</a>, upload the WAV, choose Remix → Add Vocals, then paste the lyrics and style. Add Vocals needs a paid Suno plan.</p>
+      </div></details>`;
+  }
+
   function songHtml(song, text) {
     const playingSong = !!playing && playing.part === null;
     return `<input type="text" class="song-title" data-field="title" value="${esc(song ? song.title : '')}" placeholder="Song title" aria-label="Song title" maxlength="80" autocomplete="off">
@@ -652,7 +749,8 @@
 ${esc(song ? song.chart : '')}</textarea>
       <p class="note">Chords go in brackets like [C]. Start a line with # to name a section.</p>
       <div class="song-actions"><button type="button" class="btn" data-act="playSong">${playingSong ? 'Stop song' : 'Play song'}</button></div>
-      ${text ? `<textarea class="sheet-text" readonly rows="8" aria-label="Chord sheet">${esc(text)}</textarea>` : ''}
+      ${text ? `<textarea class="sheet-text" readonly rows="8" aria-label="Text to copy">${esc(text)}</textarea>` : ''}
+      ${sunoHtml()}
       <details class="song-menu"><summary>Songs</summary><div class="song-menu-body">${songMenuHtml(song)}</div></details>`;
   }
 
@@ -700,19 +798,14 @@ ${esc(song ? song.chart : '')}</textarea>
 
   function playSong(part) {
     if (playing && playing.part === part) return togglePlay();
-    const song = openSong();
-    const labels = song ? playLabels(song, part) : [];
-    if (!labels.length) return toast(`Add a chord in brackets to play this ${part == null ? 'song' : 'section'}`);
-    const chords = labels.map((label) => T.parseChordName(song.keyPc, song.mode, label));
-    const bad = labels.find((_, i) => !chords[i]);
-    if (bad) return toast(`Can't play [${bad}]`);
+    const backing = songBacking(openSong(), part);
+    if (!backing) return;
     if (A.Player.playing) togglePlay();
-    const backing = {
-      voicings: T.voiceProgression(song.keyPc, chords, true), bass: chords.map((c) => T.bassNote(song.keyPc, c)),
-    };
-    playing = { part, labels: String(labels) };
+    playing = { part, labels: String(backing.labels) };
     // テンポ・リズムは再生中に変えてもすぐ反映する
-    A.Player.start(() => ({ bpm: state.bpm, style: state.style, rhythm: state.rhythm, ...backing }), highlightSong);
+    A.Player.start(() => ({
+      bpm: state.bpm, style: state.style, rhythm: state.rhythm, voicings: backing.voicings, bass: backing.bass,
+    }), highlightSong);
     renderPlayback();
   }
 
@@ -747,10 +840,18 @@ ${esc(song ? song.chart : '')}</textarea>
       editField(area);
     } else if (act === 'playSong') {
       playSong(null);
+    } else if (act === 'downloadWav') {
+      downloadBacking(song, btn);
+    } else if (act === 'copyLyrics') {
+      const lyrics = song ? sunoLyrics(song) : '';
+      if (lyrics) copyText(lyrics, 'Lyrics copied');
+      else toast('Write some lyrics first');
+    } else if (act === 'copyStyle') {
+      copyText(sunoStyle(song || state), 'Style copied');
     } else if (!song) {
       /* 曲を開いていないときは、以下の操作はしない */
     } else if (act === 'copy') {
-      copySheet(song);
+      copyText(sheetText(song), 'Chord sheet copied');
     } else if (act === 'deleteSong') {
       if (!ask(`Delete "${song.title || 'Untitled'}"?`)) return;
       songs = songs.filter((s) => s !== song);

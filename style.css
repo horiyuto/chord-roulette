@@ -334,7 +334,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 #loopChords { margin: 8px 0 0; font-weight: 600; }
 .songs { display: grid; gap: 10px; margin-top: 12px; }
 .songs > * { max-width: 100%; }
-.song-menu-body { display: grid; gap: 10px; }
+.song-menu-body, .suno-body { display: grid; gap: 10px; }
+.note a { color: var(--blue); }
 .pane-label { margin: 0; color: var(--muted); font-size: 0.85rem; font-weight: 600; }
 .note { color: var(--muted); font-size: 0.8rem; margin: 0; }
 .song-list { list-style: none; margin: 0; padding: 0; width: 100%; }

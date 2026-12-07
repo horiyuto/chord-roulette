@@ -376,6 +376,7 @@ function songClick(app, act, { label, song, part } = {}) {
   const target = { closest: (s) => (s === '[data-act]' || s === `[data-act="${act}"]` ? btn : null) };
   const box = act === 'addToSong' ? 'loopBuilder' : act === 'chord' || act === 'playPart' ? 'score' : 'songs';
   app.node(box).click({ target });
+  return btn;
 }
 
 function songType(app, field, value) {
@@ -642,6 +643,66 @@ test('Copy sheet gives the title, key, tempo and whole text; without a clipboard
   app.window.navigator = {};
   songClick(app, 'copy');
   assert.match(editorHtml(app), /sheet-text/);
+});
+
+test('Suno: the backing WAV plays the whole song once with its settings; lyrics lose chords and get section tags', async () => {
+  const app = openApp(SONG_LOOP, []);
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const toast = () => app.node('toast').textContent;
+  const renders = [];
+  const links = [];
+  let copied = null;
+  app.window.ChordAudio.renderSong = async (sound) => { renders.push(sound); return 'wav'; };
+  app.window.URL = { createObjectURL: (blob) => `blob:${blob}`, revokeObjectURL() {} };
+  app.document.body = { appendChild() {} };
+  app.document.createElement = () => ({ click() { links.push(this); }, remove() {} });
+  app.window.navigator = { clipboard: { writeText: async (value) => { copied = value; } } };
+
+  songClick(app, 'downloadWav');
+  assert.match(toast(), /Add a chord in brackets/);
+  songClick(app, 'copyLyrics');
+  assert.equal(toast(), 'Write some lyrics first');
+
+  songType(app, 'title', 'Night/Day');
+  songType(app, 'chart', [
+    'a line before any heading', '# イントロ', '[C] [G]', '# Aメロ', '[C]きみの[Am]こえが', '[F] [G]', '', '',
+    'beau[G]tiful [C] [F]  day', '# Ｂメロ', '[Dm]まって', '# サビ2', '[F]ラララ [C]', '# Outro', '[C]',
+  ].join('\n'));
+  pick(app, 'rhythm', 'bossa');
+  pick(app, 'style', 'strum');
+  setTempo(app, 132);
+
+  songClick(app, 'copyLyrics');
+  await settle();
+  assert.equal(toast(), 'Lyrics copied');
+  assert.equal(copied, 'a line before any heading\n\n[Intro]\n\n[Verse]\nきみのこえが\n\nbeautiful day'
+    + '\n\n[Pre-Chorus]\nまって\n\n[Chorus 2]\nラララ\n\n[Outro]');
+  songClick(app, 'copyStyle');
+  await settle();
+  assert.equal(copied, `bossa nova, acoustic guitar, 132 BPM, ${T.keyLabel(0, 'major')}`);
+
+  const button = songClick(app, 'downloadWav');
+  assert.deepEqual([button.disabled, button.textContent], [true, 'Making WAV…']);
+  await settle();
+  assert.equal(button.disabled, false);
+  assert.deepEqual([renders.length, renders[0].bpm, renders[0].rhythm, renders[0].style], [1, 132, 'bossa', 'strum']);
+  assert.deepEqual([renders[0].voicings.length, renders[0].bass.length], [13, 13]);
+  assert.deepEqual([links[0].download, links[0].href, toast()], ['Night_Day - backing.wav', 'blob:wav', 'Backing track saved']);
+
+  pick(app, 'rhythm', 'none');
+  pick(app, 'style', 'whole');
+  songClick(app, 'copyStyle');
+  await settle();
+  assert.equal(copied, `piano, no drums, 132 BPM, ${T.keyLabel(0, 'major')}`);
+
+  app.window.ChordAudio.renderSong = () => { throw new Error('no offline audio'); };
+  songClick(app, 'downloadWav');
+  await settle();
+  assert.equal(toast(), "Couldn't make the backing track in this browser");
+  songType(app, 'chart', '# A\n[C]ok [nope]');
+  songClick(app, 'downloadWav');
+  assert.equal(toast(), "Can't play [nope]");
+  assert.equal(renders.length, 1);
 });
 
 test('broken saved songs are skipped and older section-by-section songs become one text', () => {
