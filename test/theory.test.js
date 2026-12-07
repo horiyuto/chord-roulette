@@ -347,3 +347,21 @@ test('弾き方は1小節の中で拍どおりに鳴り、保存済みの白玉�
     });
   });
 });
+
+test('伴奏の書き出しは 16bit PCM の WAV で、チャンネルを交互に並べ、はみ出した音は切り詰める', () => {
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../js/audio.js'), 'utf8'), { window });
+  const channels = [[0, 1, -1], [0.5, 2, -2]];
+  const wav = new DataView(window.ChordAudio.encodeWav({
+    numberOfChannels: 2, sampleRate: 44100, length: 3, getChannelData: (c) => Float32Array.from(channels[c]),
+  }));
+  const ascii = (at) => String.fromCharCode(...Array.from({ length: 4 }, (_, i) => wav.getUint8(at + i)));
+
+  assert.equal(wav.byteLength, 44 + 3 * 2 * 2);
+  assert.deepEqual([ascii(0), ascii(8), ascii(12), ascii(36)], ['RIFF', 'WAVE', 'fmt ', 'data']);
+  assert.deepEqual([wav.getUint32(4, true), wav.getUint32(40, true)], [36 + 12, 12]);
+  assert.deepEqual([wav.getUint16(20, true), wav.getUint16(22, true), wav.getUint32(24, true)], [1, 2, 44100]);
+  assert.deepEqual([wav.getUint32(28, true), wav.getUint16(32, true), wav.getUint16(34, true)], [44100 * 4, 4, 16]);
+  assert.deepEqual(Array.from({ length: 6 }, (_, i) => wav.getInt16(44 + i * 2, true)),
+    [0, 16383, 32767, 32767, -32768, -32768]);
+});
