@@ -12,6 +12,7 @@ function valid(p, genre) {
   assert.equal(p.steps, g.steps, genre);
   assert.match(p.name, /^[A-Za-z0-9 '&-]+$/);
   R.IDS.forEach((ch) => assert.match(p.tracks[ch], new RegExp(`^[.xXor]{${p.steps * p.bars}}$`), `${genre} ${ch}`));
+  assert.ok(Array.from(p.tracks.oh).every((c, i) => c === '.' || p.tracks.ch[i] === '.'), 'open and closed hats alternate');
   if (!g.noDownbeat) assert.notEqual(p.tracks.bd[0], '.', `${genre} starts on the kick`);
   assert.ok(!R.isEmpty(p));
   assert.deepEqual(R.decode(R.encode(p)), R.normalize(JSON.parse(JSON.stringify(p))), genre);
@@ -28,6 +29,41 @@ test('ジャンルを決めた 🎲 と 👍 の子は、そのジャンルの�
     const child = R.evolve(p, { genre, pool: [{ likes: 2, pattern: R.suggest({ genre: 'pop', random: rng }) }], random: rng });
     valid(child, genre);
   });
+});
+
+test('同じジャンルの 🎲 でも、余白のあるビートと、細かい強弱に単発の音を重ねるビートが出る', () => {
+  const random = S.mulberry32(321);
+  const patterns = Array.from({ length: 48 }, () => R.suggest({ genre: 'boombap', random }));
+  const hits = (row) => row.replace(/\./g, '').length;
+  assert.ok(patterns.some((p) => {
+    const rows = Object.values(p.tracks);
+    const rests = Array.from(p.tracks.bd).filter((_, i) => rows.every((t) => t[i] === '.'));
+    return rests.length >= p.steps * p.bars / 3 && !rows.join('').includes('r');
+  }));
+  assert.ok(patterns.some((p) => {
+    const rows = Object.values(p.tracks);
+    return rows.some((t) => hits(t) >= t.length * 0.75 && t.includes('o') && t.includes('X'))
+      && rows.some((t) => hits(t) === 1);
+  }));
+
+  const phrase = patterns.find((p) => p.bars === 2 && Object.values(p.tracks).join('').includes('r'));
+  assert.ok(phrase);
+  const saved = R.decode(R.encode(phrase));
+  assert.notDeepEqual(R.events(saved, 0).map((e) => [e.ch, e.beat, e.cell]), R.events(saved, 1).map((e) => [e.ch, e.beat, e.cell]));
+  const notes = R.toNotes(saved, { bars: 4 }).map((n) => [Math.round(n.start * 480), n.pitch, n.vel]);
+  const midi = readMidi(R.toMidi(saved, { bars: 4 })).notes.map((n) => [n.tick, n.note, n.vel]);
+  assert.deepEqual(notes.sort((a, b) => a[0] - b[0]), midi);
+});
+
+test('2小節目だけの変化も親子の距離に含め、👍 と掛け合わせで後半を切り捨てない', () => {
+  const parent = R.classic('hiphop');
+  const two = R.cycleCell(R.regrid(parent, 16, 2), 'rs', 23);
+  assert.ok(R.changes(parent, two) > 0);
+  const opts = { random: S.mulberry32(45), genre: 'boombap' };
+  for (const child of [R.near(two, opts), R.breed(parent, two, opts)]) {
+    valid(child, opts.genre);
+    assert.equal(child.bars, 2);
+  }
 });
 
 test('👍 の子は、まったく新しいパターンより親に似ている', () => {
@@ -299,4 +335,29 @@ test('合成ドラムは全パートで有限の音を出し、0dBを超えな�
   });
   const patch = S.randomPatch('sd', 'pop', rng);
   assert.deepEqual(S.decodePatch(S.encodePatch(patch)), patch);
+});
+
+test('Synth の低音は生成時のキーに合い、同じフレーズでも次の打音が近いと余韻が短い', () => {
+  const make = (bpm, keyPc) => R.suggest({
+    genre: 'techno', random: S.mulberry32(1),
+    hints: R.hintsFromChords({ bpm, keyPc, style: 'quarter', bassOnsets: [0] }),
+  });
+  const slow = make(60, 0);
+  const fast = make(180, 0);
+  assert.deepEqual(slow.tracks, fast.tracks);
+  assert.equal(slow.sound.bd.freq, fast.sound.bd.freq);
+  for (const keyPc of [0, 2, 9]) {
+    const { bd, lt } = make(100, keyPc).sound;
+    const midi = 69 + 12 * Math.log2(bd.freq / 440);
+    assert.ok([keyPc, (keyPc + 7) % 12].includes(Math.round(midi) % 12));
+    assert.ok(Math.abs(midi - Math.round(midi)) < 0.05);
+    const ratio = lt.freq / bd.freq;
+    assert.ok(Math.abs(ratio - 2) < 0.02 || Math.abs(ratio - 3) < 0.02);
+  }
+
+  // 最後の16分から次の小節頭までの間隔でキックを切る。音量ではなく波形の後半を比べる
+  const tail = (voice) => S.render(voice, 48000, 1).slice(120 * 48, 190 * 48).reduce((sum, x) => sum + x * x, 0);
+  assert.ok(tail(fast.sound.bd) < tail(slow.sound.bd) / 2);
+  assert.ok(tail(fast.sound.oh) > tail(fast.sound.ch));
+  assert.deepEqual(R.decode(R.encode(fast)).sound, fast.sound);
 });

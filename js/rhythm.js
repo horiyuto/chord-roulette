@@ -338,7 +338,7 @@
   }
 
   // ---- コードからの手がかり ----
-  // bpm, style, mode, tones（各小節のコードの音の数）, dominants（属七系の数）, bassOnsets（ベースが鳴る拍）
+  // bpm, keyPc, style, mode, tones（各小節のコードの音の数）, dominants（属七系の数）, bassOnsets（ベースが鳴る拍）
   function hintsFromChords(info) {
     const o = info || {};
     const bpm = Number(o.bpm) || 100;
@@ -365,6 +365,8 @@
     });
     return {
       weights,
+      bpm,
+      keyPc: o.keyPc,
       density: STYLE_DENSITY[o.style] || 1,
       bassOnsets: Array.isArray(o.bassOnsets) ? o.bassOnsets.filter((b) => b >= 0 && b < 4) : [0],
     };
@@ -411,7 +413,9 @@
       const t = p.tracks[ch];
       for (let i = 0; i < t.length; i++) {
         const q = clamp(tpl[ch][i], 0.04, 0.96);
-        ll += t[i] !== '.' ? Math.log(q) : Math.log(1 - q);
+        // 型にない弱打や合いの手までキックと同じ重さで減点すると、飾りのない候補ばかり残る
+        const weight = t[i] === 'o' ? 0.2 : (ch === 'rs' || ch === 'lt') ? 0.35 : 1;
+        ll += t[i] !== '.' ? weight * Math.log(q) : Math.log(1 - q);
         count += 1;
       }
     });
@@ -423,8 +427,10 @@
     if (total < length * 0.5) s -= 0.3;
     const onsets = (hints && hints.bassOnsets) || [];
     if (onsets.length && !(GENRES[genre] || {}).noDownbeat) {
-      const kicks = onsets.filter((b) => p.tracks.bd[Math.round(b * per)] !== '.').length;
-      s += 0.15 * (kicks / onsets.length);
+      for (let bar = 0; bar < p.bars; bar++) {
+        const kicks = onsets.filter((b) => p.tracks.bd[bar * p.steps + Math.round(b * per) % p.steps] !== '.').length;
+        s += 0.15 * kicks / (onsets.length * p.bars);
+      }
     }
     return s;
   }
@@ -471,19 +477,114 @@
     return { genre, steps, bars, swing: Math.round(lo + (hi - lo) * rng()), tracks };
   }
 
-  function fresh(genre, hints, rng) {
+  // 同じジャンルでも、間を空ける・別の周期を重ねる・弱く刻み続ける、を行き来する
+  function texture(genre, hints, rng) {
+    const soft = ['ballad', 'lofi', 'bossa', 'jazz', 'reggae'].includes(genre);
+    const density = (hints && hints.density) || 1;
+    return weighted([['space', soft ? 2 : 1], ['weave', 2], ['motor', soft ? 0.5 : 1.5 * density]], rng);
+  }
+
+  // 再生中には抽選せず、拍をまたぐ反復や2小節目の返しも通常の編集可能なマスにする
+  function phrase(p, feel, rng) {
+    const per = p.steps / 4;
+    const bars = (p.bars === 2 || rng() < (feel === 'space' ? 0.5 : 0.8)) ? 2 : 1;
+    const length = p.steps * bars;
+    const t = {};
+    IDS.forEach((ch) => { t[ch] = Array.from(p.tracks[ch].repeat(bars / p.bars)); });
+    const period = pickOne(p.steps === 16 ? [3, 3, 5] : [2, 4, 5], rng);
+    const phase = Math.floor(rng() * period);
+    const lead = pickOne(['rs', 'lt'], rng);
+    const reply = lead === 'rs' ? 'lt' : 'rs';
+    const backbeats = [];
+    for (let i = 0; i < length; i++) {
+      const main = ['sd', 'cp', 'rs'].find((ch) => t[ch][i] === 'x' || t[ch][i] === 'X');
+      if (main) backbeats.push([main, i]);
+      const pulse = i % period === phase;
+      if (t.oh[i] === '.' && t.ch[i] !== 'r') {
+        if (feel === 'motor' && t.cy[i] === '.') {
+          t.ch[i] = pulse ? 'X' : i % per === 0 ? 'x' : rng() < 0.85 ? 'o' : '.';
+        } else if (t.ch[i] !== '.' && i % per !== 0) {
+          if (pulse) t.ch[i] = 'X';
+          else if (feel === 'space' && rng() < 0.6) t.ch[i] = '.';
+          else t.ch[i] = 'o';
+        }
+      }
+      if (!pulse || main) continue;
+      const n = (i - phase) / period;
+      if (feel !== 'weave' && n % 2 === 0) continue;
+      const ch = n % 3 === 1 ? reply : lead;
+      if (ch === 'lt' && t.bd[i] !== '.') continue;
+      if (t[ch][i] === '.') t[ch][i] = t.bd[i] !== '.' || n % 3 === 2 ? 'o' : 'x';
+      if (feel === 'weave' && t.ch[i] !== 'r') t.ch[i] = '.';
+    }
+
+    // 一度だけ複数の音をまとめて立てる。手前を抜くか、ごく小さく先取りする
+    if (backbeats.length) {
+      const [ch, i] = pickOne(backbeats, rng);
+      const before = (i + length - 1) % length;
+      t[ch][i] = 'X';
+      if (ch !== 'rs' && rng() < 0.6) {
+        const layer = ch === 'cp' ? 'sd' : 'cp';
+        if (t[layer][i] === '.') t[layer][i] = rng() < 0.5 ? 'o' : 'x';
+      }
+      if (t.cy.every((c) => c === '.') && rng() < 0.35) t.cy[i] = feel === 'space' ? 'x' : 'o';
+      if (feel === 'space') t.ch[before] = '.';
+      else if (t[ch][before] === '.' && t.bd[before] === '.') t[ch][before] = 'o';
+    }
+
+    // 後半だけの食い込み。キックとタムを重ねず、短い連打の前後にも隙間を残す
+    const end = length - (rng() < 0.7 ? 0 : per);
+    const pickup = end - 1;
+    if (feel === 'space') {
+      t.ch[pickup] = '.';
+      if (t.bd[pickup] === '.' && t[lead][pickup] === '.' && rng() < 0.5) t[lead][pickup] = 'o';
+    } else {
+      const fill = pickOne(['sd', 'ch', 'rs'], rng);
+      const slot = end - per + (per === 4 && rng() < 0.35 ? 2 : 1);
+      if (t[fill][slot] === '.' || fill === 'ch') {
+        t[fill][slot] = rng() < 0.55 ? 'r' : 'o';
+        if (fill !== 'ch' && t.ch[slot] === 'o') t.ch[slot] = '.';
+      }
+      if (t.bd[pickup] === '.' && t.lt[pickup] === '.' && t[reply][pickup] === '.') {
+        const kick = !GENRES[p.genre].noDownbeat && t.bd[end - 2] === '.' && rng() < 0.4;
+        t[kick ? 'bd' : reply][pickup] = 'x';
+      }
+    }
+    const changed = (ch) => t[ch].some((v, i) => i >= p.steps && v !== t[ch][i - p.steps]);
+    if (bars === 2 && IDS.some(changed)) p.bars = 2;
+    IDS.forEach((ch) => { p.tracks[ch] = t[ch].slice(0, p.steps * p.bars).join(''); });
+  }
+
+  // MIDI・Live と同じ発音時刻から、ロールとループの継ぎ目も含めて最短の打間隔を求める
+  function kitHints(p, hints) {
+    const ms = 60000 / ((hints && hints.bpm) || 100);
+    const notes = toNotes(p);
+    const gaps = {};
+    CHANNELS.forEach(({ id, note }) => {
+      const times = notes.filter((n) => n.pitch === note).map((n) => n.start);
+      if (!times.length) return;
+      times.push(times[0] + p.bars * 4);
+      gaps[id] = ms * Math.min(...times.slice(1).map((at, i) => at - times[i]));
+    });
+    return { keyPc: hints && hints.keyPc, gaps };
+  }
+
+  function fresh(genre, hints, rng, feel = texture(genre, hints, rng)) {
     const seeds = Object.keys(CLASSICS).filter((id) => CLASSICS[id].genre === genre);
     let base;
     if (seeds.length && rng() < 0.35) {
-      base = mutateTracks(classic(pickOne(seeds, rng)), genre, rng, 0.12);
+      const seed = classic(pickOne(seeds, rng));
+      base = mutateTracks(regrid(seed, GENRES[genre].steps, seed.bars), genre, rng, 0.12);
       base.swing = GENRES[genre].swing[0] + Math.round((GENRES[genre].swing[1] - GENRES[genre].swing[0]) * rng());
     } else {
       base = fromTemplate(genre, hints, rng);
     }
     base.name = randomName(rng);
     base.genre = genre;
-    base.sound = Synth.randomKit(genre, rng);
-    return tidy(normalize(base), genre);
+    phrase(base, feel, rng);
+    tidy(base, genre);
+    base.sound = Synth.randomKit(genre, rng, kitHints(base, hints));
+    return normalize(base);
   }
 
   function setCell(t, i, c) {
@@ -582,8 +683,8 @@
     const rng = o.random || Math.random;
     const genre = o.genre && GENRES[o.genre] ? o.genre : (a.genre || b.genre || 'pop');
     const g = GENRES[genre];
-    let first = a;
-    if (o.genre && GENRES[o.genre] && (a.steps !== g.steps || a.bars !== (g.bars || 1))) first = regrid(a, g.steps, g.bars || 1);
+    const bars = Math.max(a.bars, b.bars, g.bars || 1);
+    const first = regrid(a, o.genre && GENRES[o.genre] ? g.steps : a.steps, bars);
     let best = null;
     let bestScore = -Infinity;
     for (let n = 0; n < 6; n++) {
@@ -615,14 +716,16 @@
     const fitBest = pool.length ? Math.max(...pool.map((e) => genreFit(hints, e.pattern.genre))) : 0;
     if (pool.length && rng() < 0.5 * fitBest) {
       const a = pickParent(pool, rng, null, hints);
-      const b = pickParent(pool, rng, pool.length > 1 ? a : null, hints) || fresh(chosen || a.genre || genreFromHints(o.hints, rng), o.hints, rng);
+      const b = pickParent(pool, rng, a, hints) || fresh(chosen || a.genre || genreFromHints(o.hints, rng), o.hints, rng);
       return breed(a, b, { genre: chosen, hints: o.hints, random: rng });
     }
     const genre = chosen || genreFromHints(o.hints, rng);
+    // 候補同士の採点で、打数の少ないタイプだけに偏らないようにする
+    const feel = texture(genre, o.hints, rng);
     let best = null;
     let bestScore = -Infinity;
     for (let n = 0; n < 5; n++) {
-      const candidate = fresh(genre, o.hints, rng);
+      const candidate = fresh(genre, o.hints, rng, feel);
       const s = score(candidate, genre, o.hints) + (rng() - 0.5) * 0.1;
       if (s > bestScore) {
         best = candidate;
@@ -837,16 +940,18 @@
   // 鳴る・鳴らないが入れ替わった量（a のマス目にそろえて数える）。キック・スネア・クラップは重く、ゴーストは軽く数える
   const MOVE_WEIGHT = { bd: 1.5, sd: 1.5, cp: 1.5, ch: 1, oh: 1, lt: 1, rs: 1, cy: 1 };
   function changes(a, b) {
-    const other = regrid(b, a.steps, a.bars);
+    const bars = Math.max(a.bars, b.bars);
+    const other = regrid(b, a.steps, bars);
     let n = 0;
     IDS.forEach((ch) => {
-      const x = a.tracks[ch];
+      const x = a.tracks[ch].repeat(bars / a.bars);
       const y = other.tracks[ch];
       for (let i = 0; i < x.length; i++) {
         if ((x[i] === '.') !== (y[i] === '.')) n += MOVE_WEIGHT[ch] * (x[i] === 'o' || y[i] === 'o' ? 0.5 : 1);
       }
     });
-    return n;
+    // 1小節の親なら、子の2小節目の変化も含めて1小節あたりで比べる
+    return n * a.bars / bars;
   }
 
   // 👍: 今の感じを残した、はっきり違う子。同じジャンルのまま、鳴る位置の半分近く（最低5マス分）を変える。
@@ -856,7 +961,7 @@
     const rng = o.random || Math.random;
     const genre = o.genre && GENRES[o.genre] ? o.genre : GENRES[current.genre] ? current.genre : 'pop';
     const g = GENRES[genre];
-    const base = current.steps === g.steps && current.bars === (g.bars || 1) ? current : regrid(current, g.steps, g.bars || 1);
+    const base = regrid(current, g.steps, Math.max(current.bars, g.bars || 1));
     const kin = GENRE_IDS.filter((id) => FAMILY[id] === FAMILY[genre]);
     const key = encode(current);
     const pool = (o.pool || []).filter((e) => e && e.pattern && encode(e.pattern) !== key);
@@ -911,7 +1016,6 @@
       const t = out.tracks[ch];
       for (let i = 0; i < t.length; i++) {
         if (ch === 'bd' && i % out.steps === 0) continue;
-        if (ch === 'ch' && out.tracks.oh[i] !== '.') continue;
         if ((t[i] === '.') !== (before.tracks[ch][i] === '.')) continue;
         const q = tpl[ch][i];
         spots.push([[ch, i], 0.05 + (t[i] === '.' ? q : 1 - q)]);
@@ -921,6 +1025,8 @@
       const spot = weighted(spots, rng);
       spots.splice(spots.findIndex((s) => s[0] === spot), 1);
       const [ch, i] = spot;
+      if (ch === 'ch' && out.tracks.oh[i] !== '.') continue;
+      if (ch === 'oh' && out.tracks.ch[i] !== '.') continue;
       const t = out.tracks[ch];
       out.tracks[ch] = setCell(t, i, t[i] === '.' ? hitLevel(g, ch, Math.max(tpl[ch][i], 0.3), i, out.steps, rng) : '.');
     }
