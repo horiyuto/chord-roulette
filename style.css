@@ -48,6 +48,35 @@ body {
   text-align: center;
 }
 
+/* ---- タブ ---- */
+.tabs { display: flex; justify-content: center; gap: 6px; margin-top: calc(-1 * clamp(8px, 2vh, 20px)); }
+
+.tabs button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 700;
+  padding: 6px 18px;
+  cursor: pointer;
+}
+
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-pressed="true"]:not(.mute) { color: var(--text); border-bottom-color: var(--accent); }
+.tab-group { display: inline-flex; align-items: center; }
+.tabs .mute { padding: 6px 4px; font-size: 0.8rem; font-weight: 400; opacity: 0.4; }
+.tabs .mute:hover { opacity: 0.9; }
+.tabs .mute[aria-pressed="true"] { opacity: 1; }
+
+.app[data-tab="chords"] [data-only="drums"],
+.app[data-tab="drums"] [data-only="chords"] { display: none !important; }
+
+/* ミュート中のパートは薄く */
+.app[data-muted~="chords"] #tabChords, .app[data-muted~="drums"] #tabDrums { opacity: 0.45; }
+.app[data-muted~="chords"] #chordsPanel, .app[data-muted~="drums"] #drumsPanel { opacity: 0.4; filter: grayscale(0.7); }
+
 /* ---- 設定の帯 ---- */
 .controls {
   display: flex;
@@ -78,6 +107,8 @@ select {
 #key { font-weight: 700; }
 #bpm { width: 120px; }
 #bpmOut { min-width: 2em; font-variant-numeric: tabular-nums; font-weight: 600; }
+#swing { width: 90px; }
+#swingOut { min-width: 2.6em; font-variant-numeric: tabular-nums; color: var(--muted); }
 
 .touch-picker { display: none; }
 
@@ -226,8 +257,86 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .tools .reroll { opacity: 0.45; }
 .bar:hover .tools .reroll, .tools .reroll:focus-visible { opacity: 1; }
 
+/* ---- ドラム ---- */
+.pattern { display: flex; justify-content: center; }
+.pattern svg { width: min(80vw, 46vh, 380px); min-width: 220px; height: auto; overflow: visible; }
+.pattern .e { fill: var(--muted); opacity: 0.16; }
+.pattern .on .e { opacity: 0.42; }
+.pattern .d { fill: var(--c); }
+.pattern .ghost { opacity: 0.55; }
+.pattern .roll { fill: none; stroke: var(--c); stroke-width: 1.3; }
+.pattern .hand { stroke: #fff; stroke-width: 1.4; stroke-linecap: round; opacity: 0; }
+.pattern .now .hand { opacity: 0.3; }
+.pattern .now .d { stroke: #fff; stroke-width: 1; }
+.pattern[hidden], .grid[hidden] { display: none; }
+
+.beat-head { margin: 10px 0 0; text-align: center; color: var(--muted); font-size: 0.85rem; }
+#beatName { color: var(--text); font-size: 1.05rem; margin-right: 4px; }
+
+.grid { display: grid; gap: 14px; }
+.grid-bar { display: grid; gap: 4px; }
+
+.row {
+  display: grid;
+  grid-template-columns: 2.8em repeat(var(--steps), minmax(0, 1fr));
+  gap: 4px;
+  align-items: stretch;
+}
+
+.row .ch {
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  padding: 0;
+}
+
+.row .ch:hover { color: var(--text); background: var(--panel-2); }
+
+.cell {
+  --c: var(--accent);
+  position: relative;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+
+.grid[data-bars="2"] .cell { height: 22px; }
+
+.cell.beat { background: #283041; }
+.cell.beat:not(:nth-child(2)) { margin-left: 5px; }
+.cell[data-ch="bd"] { --c: #f2b64c; }
+.cell[data-ch="sd"] { --c: #ff8fb1; }
+.cell[data-ch="cp"] { --c: #b59bff; }
+.cell[data-ch="ch"] { --c: #5fd3a0; }
+.cell[data-ch="oh"] { --c: #43c6c6; }
+.cell[data-ch="lt"] { --c: #6cb2ff; }
+.cell[data-ch="rs"] { --c: #ff9f5a; }
+.cell[data-ch="cy"] { --c: #d7dde8; }
+.cell.hit, .cell.accent { background: var(--c); }
+.cell.ghost { background: var(--c); opacity: 0.42; }
+.cell.roll { background: repeating-linear-gradient(90deg, var(--c) 0 34%, transparent 34% 50%); }
+.cell.accent::after {
+  content: "";
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  background: var(--bg);
+  opacity: 0.75;
+}
+.cell.now { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85); }
+.cell:hover { filter: brightness(1.25); }
+
 /* ---- 主ボタン ---- */
-.actions { display: flex; gap: 20px; justify-content: center; align-items: center; }
+.actions { display: flex; gap: clamp(10px, 3vw, 20px); justify-content: center; align-items: center; }
 
 .btn {
   background: var(--panel-2);
@@ -258,7 +367,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 }
 
 .actions #roll { width: 88px; height: 88px; font-size: 2.3rem; }
+.actions #like, .actions #dislike { width: 60px; height: 60px; font-size: 1.6rem; }
 #play.playing { border-color: var(--green); color: var(--green); }
+
+.target { align-self: center; margin-top: calc(-1 * clamp(4px, 1.5vh, 16px)); }
+.target button { padding: 5px 14px; font-size: 1rem; }
+.target button[aria-pressed="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
 
 /* ---- 設定・履歴 ---- */
 .more { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 8px; }
@@ -278,6 +392,23 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .drawer > summary::-webkit-details-marker { display: none; }
 .drawer > summary:hover, .drawer[open] > summary { background: var(--panel-2); color: var(--text); }
 
+.more .tool {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.2rem;
+  cursor: pointer;
+}
+
+.more .tool:hover { background: var(--panel-2); color: var(--text); }
+.more .tool[aria-pressed="true"] { color: var(--accent); }
+
 .drawer[open] {
   flex-basis: 100%;
   background: var(--panel);
@@ -287,6 +418,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 }
 
 .drawer .field { margin-top: 10px; }
+.tools-row { gap: 4px; }
 
 #historyFilter { margin: 8px 0; }
 .history { list-style: none; margin: 0 0 10px; padding: 0; max-height: 320px; overflow-y: auto; }
@@ -343,4 +475,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 @media (max-width: 720px) {
   .bars { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chord { min-height: 112px; }
+}
+
+@media (max-width: 640px) {
+  .row { grid-template-columns: 2.4em repeat(var(--steps), minmax(0, 1fr)); gap: 2px; }
+  .grid-bar { gap: 3px; }
+  .cell { border-radius: 4px; }
+  .cell.beat:not(:nth-child(2)) { margin-left: 3px; }
 }

@@ -251,53 +251,57 @@ test('キーをまたいで復元したコードは、名前・音を保ち、�
 });
 
 test('ドラムのリズムパターンは小節内の指定拍に配置される', () => {
-  const window = {};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../js/audio.js'), 'utf8'), { window });
-  const events = window.ChordAudio.drumEvents;
-  const summarize = (pattern, sound) => Array.from(events(pattern))
-    .filter((event) => event.sound === sound)
+  const R = require('../js/rhythm.js');
+  const summarize = (pattern, ch) => R.events(R.classic(pattern), 0)
+    .filter((event) => event.ch === ch)
     .map((event) => event.beat);
 
-  assert.deepEqual(summarize('none', 'kick'), []);
-  assert.deepEqual(summarize('eight', 'kick'), [0, 2]);
-  assert.deepEqual(summarize('eight', 'snare'), [1, 3]);
-  assert.deepEqual(summarize('four', 'kick'), [0, 1, 2, 3]);
-  assert.deepEqual(summarize('half', 'kick'), [0]);
-  assert.deepEqual(summarize('half', 'snare'), [2]);
-  assert.deepEqual(summarize('eight', 'hat'), [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]);
+  assert.equal(R.classic('none'), null);
+  assert.deepEqual(R.events(null), []);
+  assert.deepEqual(summarize('eight', 'bd'), [0, 2]);
+  assert.deepEqual(summarize('eight', 'sd'), [1, 3]);
+  assert.deepEqual(summarize('four', 'bd'), [0, 1, 2, 3]);
+  assert.deepEqual(summarize('half', 'bd'), [0]);
+  assert.deepEqual(summarize('half', 'sd'), [2]);
+  assert.deepEqual(summarize('eight', 'ch'), [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]);
 });
 
 test('増やしたリズムも3連・弱い音・2小節でひと回りするパターンを拍どおりに並べる', () => {
-  const window = {};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../js/audio.js'), 'utf8'), { window });
-  const events = (pattern, bar) => Array.from(window.ChordAudio.drumEvents(pattern, bar));
-  const beats = (pattern, sound, bar) => events(pattern, bar)
-    .filter((event) => event.sound === sound)
+  const R = require('../js/rhythm.js');
+  const events = (pattern, bar) => R.events(R.classic(pattern), bar);
+  const beats = (pattern, ch, bar) => events(pattern, bar)
+    .filter((event) => event.ch === ch)
     .map((event) => event.beat);
+  const near = (actual, expected) => {
+    assert.equal(actual.length, expected.length);
+    actual.forEach((beat, i) => assert.ok(Math.abs(beat - expected[i]) < 1e-9, `${actual} ≠ ${expected}`));
+  };
 
-  assert.deepEqual(beats('shuffle', 'hat'), [0, 2 / 3, 1, 1 + 2 / 3, 2, 2 + 2 / 3, 3, 3 + 2 / 3]);
-  assert.deepEqual(beats('trap', 'hat').filter((beat) => beat >= 3),
-    [3, 3 + 1 / 6, 3 + 2 / 6, 3 + 3 / 6, 3 + 4 / 6, 3 + 5 / 6]);
+  assert.equal(R.classic('shuffle').steps, 12);
+  near(beats('shuffle', 'ch'), [0, 2 / 3, 1, 1 + 2 / 3, 2, 2 + 2 / 3, 3, 3 + 2 / 3]);
+  // トラップの3拍目の細かい連打は 16分 2つ＋ロール 2つ（＝6連と同じ数の音）
+  const trapTail = events('trap').filter((event) => event.ch === 'ch' && event.beat >= 3);
+  assert.deepEqual(trapTail.map((event) => [event.beat, event.cell]), [[3, 'x'], [3.25, 'x'], [3.5, 'r'], [3.75, 'r']]);
 
-  const funkSnare = events('funk').filter((event) => event.sound === 'snare');
-  assert.deepEqual(funkSnare.filter((event) => event.vel === 1).map((event) => event.beat), [1, 3]);
-  assert.ok(funkSnare.some((event) => event.vel < 1));
+  const funkSnare = events('funk').filter((event) => event.ch === 'sd');
+  assert.deepEqual(funkSnare.filter((event) => event.cell === 'x').map((event) => event.beat), [1, 3]);
+  assert.ok(funkSnare.some((event) => event.vel < 0.5));
 
-  assert.deepEqual(beats('bossa', 'rim', 0), [0, 1.5, 3]);
-  assert.deepEqual(beats('bossa', 'rim', 1), [1, 2.5]);
-  assert.deepEqual(events('nope'), []);
+  assert.deepEqual(beats('bossa', 'rs', 0), [0, 1.5, 3]);
+  assert.deepEqual(beats('bossa', 'rs', 1), [1, 2.5]);
+  assert.equal(R.classic('nope'), null);
 
-  const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-  const select = html.match(/<select id="rhythm"[^>]*>([\s\S]*?)<\/select>/)[1];
-  const patterns = Array.from(select.matchAll(/<option value="(\w+)"/g), (m) => m[1]);
-  ['none', 'eight', 'four', 'half'].forEach((saved) => assert.ok(patterns.includes(saved), saved));
-  const sounds = ['kick', 'snare', 'hat', 'open', 'clap', 'rim', 'ride'];
-  patterns.filter((pattern) => pattern !== 'none').forEach((pattern) => {
+  const patterns = Object.keys(R.CLASSICS);
+  ['eight', 'four', 'half'].forEach((saved) => assert.ok(patterns.includes(saved), saved));
+  patterns.forEach((pattern) => {
+    const p = R.classic(pattern);
+    assert.ok(p, pattern);
+    assert.equal(R.decode(R.encode(p)).tracks.bd, p.tracks.bd, pattern);
     [0, 1].forEach((bar) => {
       const list = events(pattern, bar);
       assert.ok(list.length > 0, pattern);
       list.forEach((event) => {
-        assert.ok(sounds.includes(event.sound), `${pattern}: ${event.sound}`);
+        assert.ok(R.IDS.includes(event.ch), `${pattern}: ${event.ch}`);
         assert.ok(event.beat >= 0 && event.beat < 4, `${pattern}: ${event.beat}`);
       });
       assert.deepEqual(events(pattern, bar + 2), list, pattern);

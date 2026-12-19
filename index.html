@@ -6,14 +6,25 @@
   <title>Chord Roulette</title>
   <meta name="description" content="Shuffle a chord progression and a beat. Press play.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=minimal">
+  <link rel="stylesheet" href="style.css?v=near">
 </head>
 <body>
-  <main class="app">
+  <main class="app" id="app" data-tab="chords">
     <h1 class="logo">Chord Roulette</h1>
 
+    <nav class="tabs" id="tabs" aria-label="Part">
+      <span class="tab-group">
+        <button type="button" id="tabChords" class="tab" data-v="chords" aria-controls="chordsPanel" title="Chords (T)">Chords</button>
+        <button type="button" id="muteChords" class="mute" data-part="chords" aria-pressed="false" aria-label="Mute chords" title="Mute chords">🔊</button>
+      </span>
+      <span class="tab-group">
+        <button type="button" id="tabDrums" class="tab" data-v="drums" aria-controls="drumsPanel" title="Drums (T)">Drums</button>
+        <button type="button" id="muteDrums" class="mute" data-part="drums" aria-pressed="false" aria-label="Mute drums" title="Mute drums">🔊</button>
+      </span>
+    </nav>
+
     <section class="controls" aria-label="Loop settings">
-      <div class="field">
+      <div class="field" data-only="chords">
         <details class="touch-picker" id="keyPicker" name="loop-picker" hidden>
           <summary aria-label="Key"><strong></strong></summary>
           <div class="choices"></div>
@@ -24,17 +35,17 @@
           <button type="button" data-v="minor" aria-label="Minor" title="Minor">min</button>
         </div>
       </div>
-      <div class="field">
+      <div class="field" data-only="drums">
         <label class="sym" for="bpm" title="Tempo (BPM)">♩</label>
         <input type="range" id="bpm" min="50" max="180" step="1" aria-label="Tempo (BPM)">
         <output id="bpmOut" for="bpm"></output>
       </div>
-      <div class="seg" id="barCount" role="group" aria-label="Bars" title="Bars">
+      <div class="seg" id="barCount" role="group" aria-label="Bars" title="Bars" data-only="chords">
         <button type="button" data-v="2" aria-label="2 bars">2</button>
         <button type="button" data-v="4" aria-label="4 bars">4</button>
         <button type="button" data-v="8" aria-label="8 bars">8</button>
       </div>
-      <div class="field">
+      <div class="field" data-only="chords">
         <details class="touch-picker" id="stylePicker" name="loop-picker" hidden>
           <summary aria-label="Style">🎹 <strong></strong></summary>
           <div class="choices"></div>
@@ -54,99 +65,150 @@
           <option value="alberti">Alberti</option>
         </select>
       </div>
-      <div class="field">
-        <details class="touch-picker" id="rhythmPicker" name="loop-picker" hidden>
-          <summary aria-label="Drums">🥁 <strong></strong></summary>
-          <div class="choices"></div>
-        </details>
-        <label class="sym" for="rhythm" title="Drums">🥁</label>
-        <select id="rhythm" aria-label="Drums">
-          <option value="none">Off</option>
-          <option value="eight">8 beat</option>
-          <option value="sixteen">16 beat</option>
-          <option value="four">Four on floor</option>
-          <option value="half">Half-time</option>
-          <option value="shuffle">Shuffle</option>
-          <option value="ballad">Ballad</option>
-          <option value="triplet">Triplet</option>
-          <option value="disco">Disco</option>
-          <option value="funk">Funk</option>
-          <option value="hiphop">Hip-hop</option>
-          <option value="trap">Trap</option>
-          <option value="reggaeton">Reggaeton</option>
-          <option value="jazz">Jazz</option>
-          <option value="bossa">Bossa</option>
-          <option value="reggae">Reggae</option>
-        </select>
-        <button type="button" id="lockDrums" class="icon lock" aria-label="Lock drums" aria-pressed="false">🔓</button>
-      </div>
     </section>
 
-    <section class="result" aria-live="polite">
+    <section class="result" id="chordsPanel" aria-labelledby="tabChords" aria-live="polite" data-only="chords">
       <div id="bars" class="bars"></div>
     </section>
 
-    <section class="actions">
-      <button type="button" id="roll" class="btn primary" aria-label="Shuffle" title="Shuffle (Enter)">🎲</button>
-      <button type="button" id="play" class="btn" aria-label="Play" title="Play (Space)">▶</button>
+    <section class="result" id="drumsPanel" aria-labelledby="tabDrums" data-only="drums">
+      <div id="pattern" class="pattern" role="img"></div>
+      <div id="grid" class="grid" hidden></div>
+      <p class="beat-head"><span id="beatName"></span> <span id="beatGenre"></span></p>
     </section>
 
+    <section class="actions">
+      <button type="button" id="dislike" class="btn" aria-label="Dislike: jump to something different" title="Different (X)">👎</button>
+      <button type="button" id="roll" class="btn primary" aria-label="Shuffle" title="Shuffle (Enter)">🎲</button>
+      <button type="button" id="play" class="btn" aria-label="Play" title="Play (Space)">▶</button>
+      <button type="button" id="like" class="btn" aria-label="Like: something close" title="Closer (L)">👍</button>
+    </section>
+
+    <div class="seg target" id="target" role="group" aria-label="What changes" title="What 🎲 👍 👎 change">
+      <button type="button" data-v="chords" aria-label="Chords only" title="Chords only (drums stay)">🎹</button>
+      <button type="button" data-v="both" aria-label="Chords and drums" title="Both">🎹🥁</button>
+      <button type="button" data-v="drums" aria-label="Drums only" title="Drums only (chords stay)">🥁</button>
+    </div>
+
     <footer class="more">
-      <details class="drawer">
+      <button type="button" id="back" class="tool" aria-label="Back" title="Back (Z)">↶</button>
+      <details class="drawer" id="settings">
         <summary aria-label="Settings" title="Settings">⚙</summary>
-        <div class="field">
-          <span class="label">Feel</span>
-          <div class="seg" id="feel" role="group" aria-label="Feel">
-            <button type="button" data-v="smooth" title="Mostly familiar">Smooth</button>
-            <button type="button" data-v="balanced" title="Some surprises">Balanced</button>
-            <button type="button" data-v="random" title="Anything goes">Random</button>
+        <div data-only="chords">
+          <div class="field">
+            <span class="label">Feel</span>
+            <div class="seg" id="feel" role="group" aria-label="Feel">
+              <button type="button" data-v="smooth" title="Mostly familiar">Smooth</button>
+              <button type="button" data-v="balanced" title="Some surprises">Balanced</button>
+              <button type="button" data-v="random" title="Anything goes">Random</button>
+            </div>
           </div>
-        </div>
-        <div class="field">
-          <span class="label">Chords</span>
-          <div class="seg" id="color" role="group" aria-label="Chord types">
-            <button type="button" data-v="triad" aria-label="Triads">3</button>
-            <button type="button" data-v="seventh" aria-label="Sevenths">7</button>
-            <button type="button" data-v="mix" aria-label="Mix">3+7</button>
-            <button type="button" data-v="rich" aria-label="Extended">9+</button>
+          <div class="field">
+            <span class="label">Chords</span>
+            <div class="seg" id="color" role="group" aria-label="Chord types">
+              <button type="button" data-v="triad" aria-label="Triads">3</button>
+              <button type="button" data-v="seventh" aria-label="Sevenths">7</button>
+              <button type="button" data-v="mix" aria-label="Mix">3+7</button>
+              <button type="button" data-v="rich" aria-label="Extended">9+</button>
+            </div>
           </div>
-        </div>
-        <div class="field">
-          <span class="label">Outside key</span>
-          <div class="seg" id="outside" role="group" aria-label="Outside key">
-            <button type="button" data-v="0">Off</button>
-            <button type="button" data-v="0.2">Some</button>
-            <button type="button" data-v="0.45">More</button>
+          <div class="field">
+            <span class="label">Outside key</span>
+            <div class="seg" id="outside" role="group" aria-label="Outside key">
+              <button type="button" data-v="0">Off</button>
+              <button type="button" data-v="0.2">Some</button>
+              <button type="button" data-v="0.45">More</button>
+            </div>
           </div>
-        </div>
-        <div class="field">
-          <label class="check"><input type="checkbox" id="startTonic"> Start on I</label>
-        </div>
-        <div class="field">
-          <span class="label">Minor</span>
-          <div class="seg" id="minorRef" role="group" aria-label="Minor numerals">
-            <button type="button" data-v="tonic" aria-label="Tonic based">Im</button>
-            <button type="button" data-v="relative" aria-label="Relative based">VIm</button>
+          <div class="field">
+            <label class="check"><input type="checkbox" id="startTonic"> Start on I</label>
           </div>
+          <div class="field">
+            <span class="label">Minor</span>
+            <div class="seg" id="minorRef" role="group" aria-label="Minor numerals">
+              <button type="button" data-v="tonic" aria-label="Tonic based">Im</button>
+              <button type="button" data-v="relative" aria-label="Relative based">VIm</button>
+            </div>
+          </div>
+          <p class="credit">Inspired by <a href="https://github.com/liotier/AkaiMPC" target="_blank" rel="noopener">liotier/AkaiMPC</a></p>
+        </div>
+        <div data-only="drums">
+          <div class="field">
+            <details class="touch-picker" id="genrePicker" name="drum-picker" hidden>
+              <summary aria-label="Genre">🎯 <strong></strong></summary>
+              <div class="choices"></div>
+            </details>
+            <label class="sym" for="genre" title="Genre">🎯</label>
+            <select id="genre" aria-label="Genre" title="Genre">
+              <option value="auto">Auto</option>
+              <option value="pop">Pop</option>
+              <option value="funk">Funk</option>
+              <option value="boombap">Boom bap</option>
+              <option value="lofi">Lo-fi</option>
+              <option value="trap">Trap</option>
+              <option value="house">House</option>
+              <option value="techno">Techno</option>
+              <option value="garage">2-step</option>
+              <option value="dnb">D&amp;B</option>
+              <option value="breaks">Breaks</option>
+              <option value="reggaeton">Reggaeton</option>
+              <option value="afro">Afro</option>
+              <option value="disco">Disco</option>
+              <option value="shuffle">Shuffle</option>
+              <option value="jazz">Jazz</option>
+              <option value="bossa">Bossa</option>
+              <option value="reggae">Reggae</option>
+              <option value="ballad">Ballad</option>
+            </select>
+          </div>
+          <div class="field">
+            <details class="touch-picker" id="kitPicker" name="drum-picker" hidden>
+              <summary aria-label="Sound">🔈 <strong></strong></summary>
+              <div class="choices"></div>
+            </details>
+            <label class="sym" for="kit" title="Sound">🔈</label>
+            <select id="kit" aria-label="Sound" title="Sound">
+              <option value="synth">Synth</option>
+              <option value="tr808">808</option>
+              <option value="acoustic">Acoustic</option>
+            </select>
+          </div>
+          <div class="field" id="swingField">
+            <label class="sym" for="swing" title="Swing">〰</label>
+            <input type="range" id="swing" min="50" max="75" step="1" aria-label="Swing (%)">
+            <output id="swingOut" for="swing"></output>
+          </div>
+          <div class="field tools-row">
+            <button type="button" id="showGrid" class="tool" aria-pressed="false" aria-label="Show steps" title="Steps">▦</button>
+            <button type="button" id="exportMidi" class="tool" aria-label="Download MIDI" title="Download MIDI">⬇</button>
+            <button type="button" id="copySteps" class="tool" aria-label="Copy step table" title="Copy step table">⧉</button>
+          </div>
+          <p class="credit">Inspired by <a href="https://soniccharge.com/patternarium" target="_blank" rel="noopener">Patternarium</a> · Samples CC0: <a href="https://github.com/tidalcycles/sounds-tr808-fischer" target="_blank" rel="noopener">TR-808 (M. Fischer)</a>, <a href="https://github.com/sfzinstruments/virtuosity_drums" target="_blank" rel="noopener">Virtuosity Drums</a>, <a href="https://github.com/sgossner/VCSL" target="_blank" rel="noopener">VCSL</a></p>
         </div>
       </details>
-      <details class="drawer">
-        <summary aria-label="History" title="History">☆</summary>
-        <div class="seg small" id="historyFilter" role="group" aria-label="History filter">
-          <button type="button" data-v="all">All</button>
-          <button type="button" data-v="fav" aria-label="Favorites" title="Favorites">★</button>
+      <details class="drawer" id="saved">
+        <summary aria-label="Saved" title="History and likes">☆</summary>
+        <div data-only="chords">
+          <div class="seg small" id="historyFilter" role="group" aria-label="History filter">
+            <button type="button" data-v="all">All</button>
+            <button type="button" data-v="fav" aria-label="Favorites" title="Favorites">★</button>
+          </div>
+          <ol id="history" class="history"></ol>
+          <button type="button" id="clearHistory" class="btn ghost small" title="Keep current and favorites">Clear</button>
         </div>
-        <ol id="history" class="history"></ol>
-        <button type="button" id="clearHistory" class="btn ghost small" title="Keep current and favorites">Clear</button>
+        <div data-only="drums">
+          <ol id="likes" class="history"></ol>
+        </div>
       </details>
-      <p class="credit">Inspired by <a href="https://github.com/liotier/AkaiMPC" target="_blank" rel="noopener">liotier/AkaiMPC</a></p>
     </footer>
   </main>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/theory.js?v=minimal"></script>
-  <script src="js/audio.js?v=minimal"></script>
-  <script src="js/app.js?v=minimal"></script>
+  <script src="js/theory.js?v=near"></script>
+  <script src="js/drumsynth.js?v=near"></script>
+  <script src="js/rhythm.js?v=near"></script>
+  <script src="js/audio.js?v=near"></script>
+  <script src="js/app.js?v=near"></script>
 </body>
 </html>

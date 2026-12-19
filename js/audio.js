@@ -4,7 +4,6 @@
 
   let ctx = null;
   let master = null;
-  let noiseBuffer = null;
 
   function ensureContext() {
     if (!ctx) {
@@ -194,138 +193,174 @@
     });
   }
 
-  // 空白で区切った1かたまりが1拍。拍の中は文字数で等分する（2文字=8分、3文字=3連、4文字=16分）。
-  // x=通常、o=弱く、.=休み。8拍分書いたパターンは2小節でひと回りする。
-  const DRUM_PATTERNS = {
-    none: {},
-    eight: { kick: 'x . x .', snare: '. x . x', hat: 'xx xx xx xx' },
-    sixteen: { kick: 'x..x .... x.x. ....', snare: '. x . x', hat: 'xoxo xoxo xoxo xoxo' },
-    four: { kick: 'x x x x', snare: '. x . x', hat: 'xx xx xx xx' },
-    half: { kick: 'x . . .', snare: '. . x .', hat: 'xx xx xx xx' },
-    shuffle: { kick: 'x.. ... x.x ...', snare: '. x . x', hat: 'x.x x.x x.x x.x' },
-    ballad: { kick: 'x. .. x. .x', rim: '. x . x', hat: 'xo xo xo xo' },
-    triplet: { kick: 'x.. ... x.. ...', snare: '. x . x', hat: 'xoo xoo xoo xoo' },
-    disco: { kick: 'x x x x', snare: '. x . x', hat: 'xo.o xo.o xo.o xo.o', open: '..x. ..x. ..x. ..x.' },
-    funk: {
-      kick: 'x..x ..x. ..x. ....',
-      snare: '.... x..o .o.. x..o',
-      hat: 'xoxo xoxo xoxo xo..',
-      open: '.... .... .... ..x.',
-    },
-    hiphop: { kick: 'x... ...x ..x. ....', snare: '. x . x', hat: 'xo xo xo xo' },
-    trap: { kick: 'x..x .... ..x. .x..', clap: '. . x .', hat: 'xx xx xx xxxxxx' },
-    reggaeton: { kick: 'x x x x', snare: '...x ..x. ...x ..x.', hat: 'xx xx xx xx' },
-    jazz: { ride: 'x.. x.x x.. x.x', hat: '. x . x', snare: '... ... ..o ...' },
-    bossa: { kick: 'x. .x x. .x', rim: 'x. .x .. x. .. x. .x ..', hat: 'xo xo xo xo' },
-    reggae: { kick: '. . x .', rim: '. . x .', hat: 'x.o x.o x.o x.o' },
-  };
-  const SOFT = 0.45;
 
-  function drumEvents(pattern, bar) {
-    const parts = DRUM_PATTERNS[pattern] || {};
-    const events = [];
-    Object.keys(parts).forEach((sound) => {
-      const groups = parts[sound].trim().split(/\s+/);
-      const start = ((bar || 0) % (groups.length / 4)) * 4;
-      groups.slice(start, start + 4).forEach((group, i) => {
-        Array.from(group).forEach((ch, j) => {
-          if (ch !== '.') events.push({ sound, beat: i + j / group.length, vel: ch === 'o' ? SOFT : 1 });
-        });
+  // ---- ドラム ----
+  // 合成（チャンネルごとの音色をその場で波形にする）と、CC0 のサンプルキット（js/kits/*.js）を同じ仕組みで鳴らす
+  const DRUM_IDS = ['bd', 'sd', 'cp', 'ch', 'oh', 'lt', 'rs', 'cy'];
+  const KIT_PAN = { bd: 0, sd: 0, cp: 0.05, ch: 0.22, oh: 0.22, lt: -0.2, rs: -0.1, cy: -0.25 };
+  const KIT_SEND = { bd: 0.02, sd: 0.16, cp: 0.18, ch: 0.04, oh: 0.08, lt: 0.12, rs: 0.12, cy: 0.1 };
+  const synthCache = new Map();
+  const kitBuffers = {};
+  const kitLoading = {};
+  let reverbBuffer = null;
+
+  function synthBuffer(ch, patch) {
+    const S = global.DrumSynth;
+    const key = `${ch}:${S.encodePatch(patch)}:${ctx.sampleRate}`;
+    let buffer = synthCache.get(key);
+    if (!buffer) {
+      const data = S.render(patch, ctx.sampleRate, DRUM_IDS.indexOf(ch) + 1);
+      buffer = ctx.createBuffer(1, data.length, ctx.sampleRate);
+      buffer.getChannelData(0).set(data);
+      synthCache.set(key, buffer);
+      if (synthCache.size > 240) synthCache.delete(synthCache.keys().next().value);
+    }
+    return buffer;
+  }
+
+  function voiceFor(ch, beat, kit) {
+    const samples = kit && kit !== 'synth' ? kitBuffers[kit] : null;
+    if (samples && samples[ch]) {
+      return { buffer: samples[ch], gain: samples.gain[ch] || 0.7, pan: KIT_PAN[ch] };
+    }
+    const patch = (beat && beat.sound && beat.sound[ch]) || global.DrumSynth.DEFAULT_KIT[ch];
+    return { buffer: synthBuffer(ch, patch), gain: patch.level, pan: patch.pan };
+  }
+
+  // 新しいパターンの音色を先に波形にしておく（再生中に作ると音が遅れることがあるため）
+  function prepareBeat(beat, kit) {
+    if (!beat || !global.DrumSynth) return;
+    ensureContext();
+    if (kit && kit !== 'synth' && kitBuffers[kit]) return;
+    DRUM_IDS.forEach((ch) => voiceFor(ch, beat, 'synth'));
+  }
+
+  function base64Buffer(text) {
+    const bin = global.atob(text);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  // サンプルキットを読み込む。index.html を直接開いたときも動くよう、<script> で読み込む
+  function loadKit(id) {
+    if (!id || id === 'synth') return Promise.resolve(true);
+    if (kitBuffers[id]) return Promise.resolve(true);
+    if (kitLoading[id]) return kitLoading[id];
+    ensureContext();
+    const script = () => new Promise((resolve, reject) => {
+      if (global.DrumKits && global.DrumKits[id]) {
+        resolve(global.DrumKits[id]);
+        return;
+      }
+      const el = global.document.createElement('script');
+      el.src = `js/kits/${id}.js`;
+      el.onload = () => (global.DrumKits && global.DrumKits[id] ? resolve(global.DrumKits[id]) : reject(new Error(id)));
+      el.onerror = () => reject(new Error(id));
+      global.document.head.appendChild(el);
+    });
+    kitLoading[id] = script()
+      .then((kit) => Promise.all(DRUM_IDS.map((ch) => new Promise((resolve, reject) => {
+        ctx.decodeAudioData(base64Buffer(kit.wav[ch]), resolve, reject);
+      }))).then((buffers) => {
+        const out = { gain: kit.gain };
+        DRUM_IDS.forEach((ch, i) => { out[ch] = buffers[i]; });
+        kitBuffers[id] = out;
+        return true;
+      }))
+      .catch((err) => {
+        delete kitLoading[id];
+        throw err;
       });
-    });
-    return events;
+    return kitLoading[id];
   }
 
-  function noiseHit(bus, t, dur, frequency, type, vel) {
-    if (!noiseBuffer) {
-      noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-      const data = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  // 小さな部屋の残響（減衰するノイズをその場で作る）
+  function roomImpulse() {
+    if (reverbBuffer) return reverbBuffer;
+    const seconds = 1.3;
+    const n = Math.floor(ctx.sampleRate * seconds);
+    reverbBuffer = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const data = reverbBuffer.getChannelData(c);
+      let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / ctx.sampleRate;
+        lp += 0.35 * ((Math.random() * 2 - 1) - lp);
+        data[i] = lp * Math.exp(-t / 0.28) * (t < 0.008 ? t / 0.008 : 1);
+      }
     }
-    const source = ctx.createBufferSource();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-    source.buffer = noiseBuffer;
-    filter.type = type;
-    filter.frequency.value = frequency;
-    env.gain.setValueAtTime(vel, t);
-    env.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    source.connect(filter).connect(env).connect(bus);
-    source.start(t);
-    source.stop(t + dur);
+    return reverbBuffer;
   }
 
-  function toneHit(bus, t, dur, frequency, vel) {
-    const osc = ctx.createOscillator();
-    const env = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.value = frequency;
-    env.gain.setValueAtTime(vel, t);
-    env.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(env).connect(bus);
-    osc.start(t);
-    osc.stop(t + dur);
-  }
-
-  // 金属的なライド。周波数のずれた矩形波を重ねて高域だけ残す（TR-808のシンバルと同じ考え方）
-  function metalHit(bus, t, dur, vel) {
-    const band = ctx.createBiquadFilter();
-    const high = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-    band.type = 'bandpass';
-    band.frequency.value = 9000;
-    high.type = 'highpass';
-    high.frequency.value = 6000;
-    env.gain.setValueAtTime(vel, t);
-    env.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    band.connect(high).connect(env).connect(bus);
-    [205.3, 304.4, 369.6, 522.7, 540, 800].forEach((f) => {
-      const osc = ctx.createOscillator();
-      osc.type = 'square';
-      osc.frequency.value = f;
-      osc.connect(band);
-      osc.start(t);
-      osc.stop(t + dur);
-    });
-  }
-
-  function drumHit(bus, sound, t, beat, vel) {
-    if (sound === 'kick') {
-      const osc = ctx.createOscillator();
-      const env = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(150, t);
-      osc.frequency.exponentialRampToValueAtTime(45, t + 0.12);
-      env.gain.setValueAtTime(0.65 * vel, t);
-      env.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-      osc.connect(env).connect(bus);
-      osc.start(t);
-      osc.stop(t + 0.19);
-    } else if (sound === 'snare') {
-      noiseHit(bus, t, beat * 0.35, 1800, 'lowpass', 0.28 * vel);
-    } else if (sound === 'open') {
-      noiseHit(bus, t, beat * 0.45, 7000, 'highpass', 0.07 * vel);
-    } else if (sound === 'clap') {
-      [0, 0.012, 0.024].forEach((d) => noiseHit(bus, t + d, 0.03, 1300, 'bandpass', 0.4 * vel));
-      noiseHit(bus, t + 0.03, beat * 0.25, 1300, 'bandpass', 0.3 * vel);
-    } else if (sound === 'rim') {
-      toneHit(bus, t, 0.035, 1700, 0.12 * vel);
-      toneHit(bus, t, 0.05, 480, 0.12 * vel);
-      noiseHit(bus, t, 0.03, 4000, 'bandpass', 0.1 * vel);
-    } else if (sound === 'ride') {
-      metalHit(bus, t, Math.min(beat * 0.8, 0.9), 0.1 * vel);
-    } else {
-      noiseHit(bus, t, beat * 0.12, 7500, 'highpass', 0.12 * vel);
+  function saturationCurve() {
+    const curve = new Float32Array(1024);
+    const k = 1.6;
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1;
+      curve[i] = Math.tanh(k * x) / Math.tanh(k);
     }
+    return curve;
   }
 
-  function scheduleDrums(bus, pattern, bar, t, beat) {
-    drumEvents(pattern, bar).forEach(({ sound, beat: offset, vel }) => {
-      drumHit(bus, sound, t + offset * beat, beat, vel);
-    });
+  // ドラムだけの通り道: 軽いコンプ → 少しの歪み → 本体、と残響へのセンド
+  function drumChain(bus, wetBus) {
+    const input = ctx.createGain();
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 8;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.12;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = saturationCurve();
+    shaper.oversample = '2x';
+    const out = ctx.createGain();
+    out.gain.value = 0.85;
+    input.connect(comp).connect(shaper).connect(out).connect(bus);
+    const send = ctx.createGain();
+    const verb = ctx.createConvolver();
+    verb.buffer = roomImpulse();
+    const ret = ctx.createGain();
+    ret.gain.value = 0.55;
+    send.connect(verb).connect(ret).connect(wetBus || bus);
+    return { input, send };
   }
 
-  // ループ再生。getState() は毎小節の頭で呼ばれ、最新のコード・テンポを返す
+  function playDrum(chain, ch, beat, kit, t, vel) {
+    const v = voiceFor(ch, beat, kit);
+    const src = ctx.createBufferSource();
+    src.buffer = v.buffer;
+    const amp = ctx.createGain();
+    amp.gain.value = vel * v.gain;
+    src.connect(amp);
+    let node = amp;
+    if (ctx.createStereoPanner) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = v.pan || 0;
+      amp.connect(pan);
+      node = pan;
+    }
+    node.connect(chain.input);
+    if (KIT_SEND[ch]) {
+      const send = ctx.createGain();
+      send.gain.value = KIT_SEND[ch];
+      node.connect(send).connect(chain.send);
+    }
+    src.start(t);
+    return amp;
+  }
+
+  // 1マスが小節の何拍目か（16分の裏はスウィングぶん遅らせる）
+  function stepBeat(beat, k) {
+    const per = beat.steps / 4;
+    return k / per + (beat.steps === 16 && k % 2 === 1 ? (beat.swing - 50) / 50 / per : 0);
+  }
+
+  const LEVEL = { o: 0.38, x: 0.7, X: 1, r: 0.7 };
+
+  // ループ再生。getState() は毎小節の頭で呼ばれ、最新のコード・テンポを返す。
+  // ドラムはマスごとに少し先まで予約し、getDrums() の最新のパターンを使う（編集がすぐ聞こえる）
   const PARTS = ['chords', 'drums'];
   const Player = {
     playing: false,
@@ -335,7 +370,10 @@
     timer: null,
     raf: null,
     queue: [],
-    start(getState, onBar) {
+    steps: [],
+    drumBars: [],
+    open: null,
+    start(getState, onBar, onStep, getDrums) {
       ensureContext();
       this.stop();
       this.playing = true;
@@ -347,20 +385,32 @@
         g.connect(this.bus);
         this.parts[part] = g;
       });
+      const sendMute = ctx.createGain();
+      sendMute.gain.value = this.muted.drums ? 0 : 1;
+      sendMute.connect(this.bus);
+      this.parts.drumSend = sendMute;
+      this.chain = drumChain(this.parts.drums, sendMute);
       this.bar = 0;
       this.next = ctx.currentTime + 0.08;
       this.queue = [];
+      this.steps = [];
+      this.drumBars = [];
+      this.open = null;
+      let latest = null;
+      const drums = () => (getDrums ? getDrums() : latest) || {};
       const tick = () => {
         while (this.next < ctx.currentTime + 0.25) {
           const s = getState();
+          latest = s;
           const beat = 60 / s.bpm;
           const i = this.bar % s.voicings.length;
           scheduleBar(this.parts.chords, s.style, s.voicings[i], s.bass[i], this.next, beat);
-          scheduleDrums(this.parts.drums, s.rhythm, this.bar, this.next, beat);
+          this.drumBars.push({ bar: this.bar, time: this.next, beat, pos: 0 });
           this.queue.push({ bar: i, time: this.next });
           this.next += beat * 4;
           this.bar += 1;
         }
+        this.scheduleDrums(drums());
       };
       tick();
       this.timer = setInterval(tick, 25);
@@ -368,9 +418,57 @@
         while (this.queue.length && this.queue[0].time <= ctx.currentTime) {
           onBar(this.queue.shift().bar);
         }
+        while (this.steps.length && this.steps[0].time <= ctx.currentTime) {
+          const s = this.steps.shift();
+          if (onStep) onStep(s.step);
+        }
         this.raf = requestAnimationFrame(frame);
       };
       this.raf = requestAnimationFrame(frame);
+    },
+    scheduleDrums(d) {
+      const horizon = ctx.currentTime + 0.12;
+      const beat = d.beat;
+      while (this.drumBars.length) {
+        const rec = this.drumBars[0];
+        if (rec.time > horizon) break;
+        if (!beat || !beat.steps) {
+          this.drumBars.shift();
+          continue;
+        }
+        const n = beat.steps;
+        const pb = rec.bar % beat.bars;
+        let done = false;
+        for (;;) {
+          const k = Math.ceil(rec.pos * n - 1e-6);
+          if (k >= n) {
+            done = true;
+            break;
+          }
+          const t = rec.time + stepBeat(beat, k) * rec.beat;
+          if (t > horizon) break;
+          this.playStep(beat, d.kit, pb * n + k, Math.max(t, ctx.currentTime), (rec.beat * 4) / n);
+          this.steps.push({ step: pb * n + k, time: t });
+          rec.pos = (k + 0.5) / n;
+        }
+        if (!done) break;
+        this.drumBars.shift();
+      }
+    },
+    playStep(beat, kit, i, t, stepDur) {
+      DRUM_IDS.forEach((ch) => {
+        const cell = beat.tracks[ch][i];
+        if (!cell || cell === '.') return;
+        // クローズドハットはオープンハットを止める。オープン同士も重ねない
+        if ((ch === 'ch' || ch === 'oh') && this.open) {
+          this.open.gain.setTargetAtTime(0, t, 0.012);
+          this.open = null;
+        }
+        const vel = LEVEL[cell] || 0.7;
+        const amp = playDrum(this.chain, ch, beat, kit, t, vel);
+        if (cell === 'r') playDrum(this.chain, ch, beat, kit, t + stepDur / 2, vel * 0.8);
+        if (ch === 'oh') this.open = amp;
+      });
     },
     stop() {
       if (this.timer) clearInterval(this.timer);
@@ -380,16 +478,18 @@
       this.raf = null;
       this.bus = null;
       this.parts = null;
+      this.chain = null;
       this.playing = false;
     },
     setMute(muted) {
       this.muted = Object.assign({}, muted);
       if (!this.parts) return;
       const t = ctx.currentTime;
-      PARTS.forEach((part) => {
+      PARTS.concat(['drumSend']).forEach((part) => {
         const gain = this.parts[part].gain;
+        const off = this.muted[part === 'drumSend' ? 'drums' : part];
         gain.cancelScheduledValues(t);
-        gain.setTargetAtTime(this.muted[part] ? 0 : 1, t, 0.015);
+        gain.setTargetAtTime(off ? 0 : 1, t, 0.015);
       });
     },
   };
@@ -402,5 +502,12 @@
     chordAt(previewBus, voicing, bass, ctx.currentTime + 0.02, 1.6);
   }
 
-  global.ChordAudio = { Player, preview, drumEvents, styleEvents };
+  let drumPreview = null;
+  function previewDrum(ch, beat, kit) {
+    ensureContext();
+    if (!drumPreview) drumPreview = drumChain(newBus());
+    playDrum(drumPreview, ch, beat, kit, ctx.currentTime + 0.01, 0.85);
+  }
+
+  global.ChordAudio = { Player, preview, previewDrum, prepareBeat, loadKit, styleEvents };
 })(window);
