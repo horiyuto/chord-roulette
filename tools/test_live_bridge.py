@@ -79,6 +79,8 @@ class ValidateTest(unittest.TestCase):
             dict(payload(), bars=0),
             dict(payload(), bpm=float("nan")),
             dict(payload(), parts={}),
+            dict(payload(), keyboard="unknown"),
+            dict(payload(), keyboard=["piano"]),
         ]
         for body in bad:
             with self.assertRaises(bridge.BridgeError) as caught:
@@ -90,6 +92,24 @@ class ValidateTest(unittest.TestCase):
 
 
 class SendSceneTest(unittest.TestCase):
+    def test_new_keys_follow_the_keyboard_without_replacing_an_existing_instrument(self):
+        for keyboard, rack in (("piano", "Grand Piano"), ("rhodes", "E-Piano Rhodish"),
+                               ("wurli", "E-Piano Wurli"), ("fm", "FM Piano Classic"),
+                               ("organ", "Organ Bandstand")):
+            with self.subTest(keyboard=keyboard):
+                live = FakeLive()
+                live.PRESETS = {**live.PRESETS, "sounds/Piano & Keys": rack + ".adg"}
+                result = bridge.send_scene(live, bridge.validate(dict(payload(), keyboard=keyboard)))
+                self.assertEqual(result["warnings"], [])
+                self.assertEqual(live.tracks[0]["devices"][0]["name"], rack)
+                bridge.send_scene(live, bridge.validate(dict(payload(), keyboard="organ" if keyboard != "organ" else "fm")))
+                self.assertEqual(live.calls.count("load_browser_item"), 1)
+                self.assertEqual(list(live.tracks[0]["clips"]), [8, 9])
+
+    def test_an_unavailable_keyboard_reports_the_fallback(self):
+        result = bridge.send_scene(FakeLive(), bridge.validate(dict(payload(), keyboard="piano")))
+        self.assertEqual(result["warnings"], ["Keys: E-Piano Classic"])
+
     def test_each_send_adds_one_scene_at_the_bottom_and_reuses_the_tracks(self):
         live = FakeLive(tracks=[{"name": "Upright Piano", "type": "midi", "devices": [{"class_name": "Operator"}]}])
         parts = {"keys": {"clip": "Am F C G", "notes": [note(57), note(60)]},

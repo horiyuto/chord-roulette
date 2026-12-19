@@ -41,6 +41,14 @@ INSTRUMENTS = {
     "bass": (("sounds/Bass", "Basic Mello Bass.adg"), ("sounds/Bass", "Basic Analog Bass.adg"),
              ("instruments", "Analog")),
 }
+# 新しく Keys を作る場合だけ、選んだ鍵盤に近いラックを優先する。旧版からの送信は従来どおり。
+KEYBOARDS = {
+    "piano": ("Grand Piano.adg", "Ac Piano Upright.adg"),
+    "rhodes": ("E-Piano Rhodish.adg", "Basic Suitcase Amp.adg"),
+    "wurli": ("E-Piano Wurli.adg", "Basic Wurly Amp.adg"),
+    "fm": ("FM Piano Classic.adg", "FM Piano Bright Tines.adg"),
+    "organ": ("Basic Tonewheel Organ.adg", "Organ Bandstand.adg", "Organ Analog.adg"),
+}
 # ドラムは Chord Roulette の 🔈 音色に近いキット。ほぼ GM の配置（36 キック・38 スネア・42 ハットなど）
 KITS = {"synth": "808 Core Kit.adg", "tr808": "808 Core Kit.adg", "acoustic": "Rockhaven Kit.adg"}
 # ドラムの音符は GM の番号で届く。GM と違うパッドがあるキット（Drums トラックの最初のデバイス名）だけ置き換える
@@ -128,11 +136,15 @@ def validate(payload):
     bars = payload.get("bars")
     if isinstance(bars, bool) or not isinstance(bars, int) or not 1 <= bars <= MAX_BARS:
         raise BridgeError("invalid", "bars must be 1..%d" % MAX_BARS, 400)
+    keyboard = payload.get("keyboard")
+    if "keyboard" in payload and (not isinstance(keyboard, str) or keyboard not in KEYBOARDS):
+        raise BridgeError("invalid", "unknown keyboard", 400)
     length = bars * 4.0
     out = {
         "name": _text(payload.get("name"), "name"),
         "bpm": float(_number(payload.get("bpm"), "bpm", 20, 999)),
         "bars": bars,
+        "keyboard": keyboard,
         "kit": payload.get("kit") if isinstance(payload.get("kit"), str) and payload.get("kit") in KITS else "synth",
         "parts": {},
     }
@@ -166,9 +178,15 @@ def validate(payload):
     return out
 
 
-def _load_instrument(live, track_index, part, kit, listings):
+def _load_instrument(live, track_index, part, scene, listings):
     # 空の Drum Rack などの無音になる器は入れない（見つからなければ器なしのまま、警告で知らせる）
-    candidates = (("drums", KITS[kit]), ("drums", KITS["synth"])) if part == "drums" else INSTRUMENTS[part]
+    if part == "drums":
+        candidates = (("drums", KITS[scene["kit"]]), ("drums", KITS["synth"]))
+    elif part == "keys" and scene["keyboard"]:
+        preferred = tuple(("sounds/Piano & Keys", name) for name in KEYBOARDS[scene["keyboard"]])
+        candidates = preferred + INSTRUMENTS["keys"]
+    else:
+        candidates = INSTRUMENTS[part]
     for path, name in candidates:
         if path not in listings:
             try:
@@ -230,9 +248,11 @@ def send_scene(live, scene):
         else:
             index = live.call("edit_structure", action="create_track", kind="midi", name=track_name)["track_index"]
             created.append(track_name)
-            instruments[track_name] = _load_instrument(live, index, part, scene["kit"], listings)
+            instruments[track_name] = _load_instrument(live, index, part, scene, listings)
             reason = None if instruments[track_name] else "no instrument"
             sounds[part] = (instruments[track_name] or "").replace(".adg", "")
+            if part == "keys" and scene["keyboard"] and not reason and instruments[track_name] not in KEYBOARDS[scene["keyboard"]]:
+                warnings.append("Keys: %s" % sounds[part])
         if reason:
             warnings.append("%s: %s" % (track_name, reason))
         indexes[part] = index

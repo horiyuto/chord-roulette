@@ -60,7 +60,21 @@
 - 🎹🥁（両方）のときは、先にドラムを選び、そのドラムに合わせてコードを選びます
 - ドラムが別の系統に替わったあと最初にコードを選び直すときは、🎹 弾き方もドラムに合わせます（ジャズなら4分刻み、レゲエなら裏打ちなど）。その後に自分で選び直した弾き方は、そのまま使います
 
-### 弾き方
+### 鍵盤と弾き方
+
+**Chords → ⚙ → 🎹** で音色を選びます。コードを1つタップしたときも、▶ でループするときも同じ鍵盤です。選択はこのブラウザに保存され、🎲 で進行を変えてもそのままです。Live は必要ありません。
+
+| 鍵盤 | 音 |
+|---|---|
+| Piano | グランドピアノのステレオ録音。強弱で2種類の打鍵を弾き分けます |
+| Rhodes（標準） | 丸い低中音に金属の短い響きが重なり、左右にゆっくり揺れるエレピ |
+| Wurli | リードの歯切れとアンプのざらつき、音量の揺れが特徴のエレピ |
+| FM EP | DX7 系の、澄んだベルのようなアタックの FM エレピ |
+| Organ | トーンホイールの倍音に、低音と高音で別々に回るスピーカーの揺れを加えたオルガン |
+
+Piano の録音だけは、選択時か、保存した設定で初めて音を出すときに読み込みます（約1.9 MB）。「…」の間に ▶ を押すと、読み込み後にドラムと一緒に始まります。再生中の切り替えは準備できた次の小節から。失敗したときは ⚠ で知らせ、直前の鍵盤（初回は Rhodes）で鳴らします。
+
+上の帯の 🎹 は弾き方です。どの鍵盤も、白玉（Whole）では打鍵の音から、パッド（Pad）ではふわっと立ち上がって鳴ります。
 
 | グループ | 弾き方 |
 |---|---|
@@ -131,7 +145,9 @@ Patternarium（ランダムに作ったパターンを掛け合わせ、票の�
 2. ↶ の横に Live のボタン（左に縦線・右に横線のアイコン）があります（S キーでも送れます）。使わないときは ⚙ の一番下の **Ableton Live** をオフにすると隠れます
 3. 🎲 で選んで、いいと思ったらこのボタンを押します。押すたびに一番下へシーンが1つ増えます
 
-- トラックは名前（`Keys`・`Bass`・`Drums` の MIDI トラック）で探して使い回し、無ければ作って音源を入れます（E-Piano Classic・Basic Mello Bass・808 Core Kit。🔈 Acoustic なら Rockhaven Kit）。ミュート中のパートは送りません
+- トラックは名前（`Keys`・`Bass`・`Drums` の MIDI トラック）で探して使い回します。**既存の音源は入れ替えません**。ミュート中のパートは送りません
+- `Keys` を新しく作るときだけ、選んだ鍵盤に近い Live の音源（Grand Piano、E-Piano Rhodish、E-Piano Wurli、FM Piano Classic、Basic Tonewheel Organ など）を探します。見つからなければ従来のエレピなどで代用して ⚠ で知らせます。ブラウザの音声そのものは送りません。旧版の中継が起動中の場合は、最新版の中継で起動し直してください
+- 新規の `Bass` は Basic Mello Bass、`Drums` は 808 Core Kit（🔈 Acoustic なら Rockhaven Kit）を優先します
 - ドラムは GM のノート番号で送ります。808 Core Kit には Ride がないので、Ride（51）は Cymbal（49）のパッドに置き換えます
 - シーン名は「C F G Am · 90」のように進行とテンポ。テンポは送ったときに **セット全体のテンポ** を書き換えます（シーンごとのテンポは付きません）
 - 音源のないトラックや空の Drum Rack に送ったときは、「⚠ Live · Scene 9 · Drums: no instrument」のように知らせます。中継が動いていなければ「⚠ No bridge」、Live につながらなければ「⚠ No Live」
@@ -140,7 +156,7 @@ Patternarium（ランダムに作ったパターンを掛け合わせ、票の�
 
 ## ローカルで使う
 
-`index.html` をブラウザで開くだけで動きます（ビルド不要。808／Acoustic の音も `file://` で読み込めます）。
+`index.html` をブラウザで開くだけで動きます（ビルド不要。Piano／808／Acoustic の音も `file://` で読み込めます）。
 
 テスト:
 
@@ -149,10 +165,11 @@ node --test
 python -m unittest discover -s tools
 ```
 
-ドラムのサンプル（`js/kits/*.js`）は `tools/build_kits.py` で配布元から取り込み、モノラル化・トリミング・音量をそろえて作っています（Python と numpy・soundfile が必要）。
+サンプル（`js/kits/*.js`）の再生成には Python と numpy・soundfile が必要です（ピアノは MP3 対応の soundfile 0.13 以降）。通常の再生には必要ありません。
 
 ```sh
 python tools/build_kits.py
+python tools/build_piano.py
 ```
 
 ## クレジット
@@ -162,8 +179,9 @@ python tools/build_kits.py
 
 リズムボックスは Sonic Charge の [Patternarium](https://soniccharge.com/patternarium) と Microtonic を参考にしました（コード・音は使っていません）。
 
-ドラムのサンプルは、すべて CC0 1.0（パブリックドメイン）の素材です。詳しくは [js/kits/README.md](js/kits/README.md)。
+ピアノとドラムのサンプルは、すべて CC0 1.0（パブリックドメイン）の素材です。詳しくは [js/kits/README.md](js/kits/README.md)。他の鍵盤は Web Audio による合成です。
 
+- **Piano**: Versilian Community Sample Library の Steinway B — [sgossner/VCSL](https://github.com/sgossner/VCSL)
 - **808**: Michael Fischer による Roland TR-808 の録音 — [tidalcycles/sounds-tr808-fischer](https://github.com/tidalcycles/sounds-tr808-fischer)
 - **Acoustic**: Versilian Studios と Karoryfer Samples の Virtuosity Drums — [sfzinstruments/virtuosity_drums](https://github.com/sfzinstruments/virtuosity_drums)
 - **Acoustic のクラップ**: Versilian Community Sample Library — [sgossner/VCSL](https://github.com/sgossner/VCSL)

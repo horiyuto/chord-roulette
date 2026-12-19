@@ -56,7 +56,7 @@ function openApp(hash, entries, { random = Math.random, theory = T, rhythm = R, 
     RhythmBox: rhythm,
     LiveLink: require('../js/live.js'),
     ChordAudio: {
-      preview: (notes, bass) => previews.push({ notes, bass }),
+      preview: (notes, bass, keyboard) => previews.push({ notes, bass, keyboard }),
       previewDrum: (ch, beat, kit) => drumPreviews.push({ ch, beat, kit }),
       styleEvents: realAudio.ChordAudio.styleEvents,
       prepareBeat() {},
@@ -183,7 +183,7 @@ test('key options are updated in place instead of being rebuilt', () => {
 test('phone choices commit to the loop and keep the labels, settings and live playback in sync', () => {
   const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', []);
   app.node('play').click();
-  for (const [id, label, value] of [['key', 'G', '7'], ['style', 'Arp', 'arp'], ['genre', 'Bossa', 'bossa']]) {
+  for (const [id, label, value] of [['key', 'G', '7'], ['style', 'Arp', 'arp'], ['keyboard', 'FM EP', 'fm'], ['genre', 'Bossa', 'bossa']]) {
     const picker = app.node(`${id}Picker`);
     const buttons = picker.querySelector('.choices').children;
     const choice = buttons.find((b) => b.textContent === label);
@@ -201,6 +201,11 @@ test('phone choices commit to the loop and keep the labels, settings and live pl
   const playback = app.window.ChordAudio.Player.getState();
   assert.deepEqual([playback.style, playback.rhythm, playback.beat.genre], ['arp', 'box', 'bossa']);
   assert.deepEqual([app.settings().style, app.settings().genre], ['arp', 'bossa']);
+  assert.equal(playback.keyboard, 'fm');
+  const restored = openApp(app.location.hash, [], { settings: app.settings() });
+  restored.clickBar(0, '.chord');
+  assert.equal(restored.previews[0].keyboard, 'fm');
+  assert.equal(restored.node('keyboard').value, 'fm');
 
   app.location.hash = '#m=minor&k=1&c=Im.m_IVm.m&t=80&b=2';
   app.window.hashchange();
@@ -627,6 +632,7 @@ test('the Live button is on by default and sends the notes that are playing as o
   app.node('liveOn').change({ target: { checked: true } });
   assert.equal(app.node('sendLive').hidden, false);
   assert.equal(app.settings().liveOff, false);
+  app.node('keyboard').change({ target: { value: 'wurli' } });
   app.node('sendLive').click();
   await flush();
   assert.equal(posts.length, 1);
@@ -640,6 +646,8 @@ test('the Live button is on by default and sends the notes that are playing as o
   app.clickBar(0, '.chord');
   app.clickBar(1, '.chord');
   const [c, f] = app.previews;
+  assert.equal(posts[0].body.keyboard, 'wurli');
+  assert.equal(c.keyboard, posts[0].body.keyboard);
   assert.equal(parts.keys.clip, 'C F');
   assert.deepEqual(parts.keys.notes.filter((n) => n.start === 0).map((n) => n.pitch), c.notes);
   assert.deepEqual(parts.keys.notes.filter((n) => n.start === 5).map((n) => n.pitch), f.notes);
@@ -675,6 +683,57 @@ test('the Live button is on by default and sends the notes that are playing as o
   noLive.node('sendLive').click();
   await flush();
   assert.equal(noLive.node('toast').textContent, '⚠ No Live');
+});
+
+test('a piano saved with Pad waits for one load; only the latest chord preview plays', async () => {
+  const loads = [];
+  let finish;
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2&style=pad', [], {
+    settings: { keyboard: 'piano' },
+    loadKit(id) { loads.push(id); return new Promise((resolve) => { finish = resolve; }); },
+  });
+  assert.deepEqual(loads, []);
+  app.node('play').click();
+  const player = app.window.ChordAudio.Player;
+  assert.equal(player.getDrums().keyboardPending, true);
+  app.clickBar(0, '.chord');
+  app.clickBar(1, '.chord');
+  assert.equal(app.node('toast').textContent, '…');
+  assert.deepEqual(loads, ['piano']);
+  assert.equal(app.previews.length, 0);
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(player.getDrums().keyboardPending, false);
+  assert.equal(player.getState().keyboard, 'piano');
+  assert.equal(player.getState().style, 'pad');
+  assert.equal(app.previews.length, 1);
+  assert.equal(app.previews[0].keyboard, 'piano');
+  assert.equal(app.previews[0].bass % 12, 5);
+});
+
+test('a piano failure restores the playing keyboard, never a stale selection or cancelled audition', async () => {
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], {
+    settings: { keyboard: 'organ', kit: 'tr808' },
+    loadKit(id) { return id === 'piano' ? Promise.reject(new Error('offline')) : Promise.resolve(); },
+  });
+  const change = (value) => app.node('keyboard').change({ target: { value } });
+  const player = app.window.ChordAudio.Player;
+  app.node('play').click();
+  change('piano');
+  assert.equal(player.getState().keyboard, 'organ');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(app.node('toast').textContent, /⚠.*Organ/);
+  assert.equal(app.node('keyboard').value, 'organ');
+  assert.equal(app.settings().keyboard, 'organ');
+  assert.equal(app.settings().kit, 'tr808');
+  change('piano');
+  app.clickBar(1, '.chord');
+  change('rhodes');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.settings().keyboard, 'rhodes');
+  assert.equal(player.getState().keyboard, 'rhodes');
+  assert.equal(player.starts, 1);
+  assert.equal(app.previews.length, 0);
 });
 
 test('choosing a sample kit loads it and falls back to the synth if loading fails', async () => {
