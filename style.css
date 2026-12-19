@@ -408,6 +408,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 
 .more .tool:hover { background: var(--panel-2); color: var(--text); }
 .more .tool[aria-pressed="true"] { color: var(--accent); }
+.more .tool.live[hidden] { display: none; }
+.more .tool.live:disabled { opacity: 0.5; cursor: progress; }
 
 .drawer[open] {
   flex-basis: 100%;
@@ -459,6 +461,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   position: fixed;
   left: 50%;
   bottom: 24px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  text-align: center;
   transform: translate(-50%, 20px);
   background: #2a3343;
   color: var(--text);

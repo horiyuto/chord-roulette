@@ -738,6 +738,38 @@
     return bytes;
   }
 
+  // ループ（opts.bars 小節。パターンより短くはしない）で鳴る音を GM ドラムのノートで返す。
+  // ppq を渡すと位置と長さをその分解能のティックに丸める（MIDI 書き出し用）。渡さなければ拍単位のまま
+  function toNotes(p, opts) {
+    const o = opts || {};
+    const unit = o.ppq || 1;
+    const snap = o.ppq ? Math.round : (v) => v;
+    const totalBars = Math.max(p.bars, Number(o.bars) || p.bars);
+    const loopEnd = totalBars * unit * 4;
+    const stepLen = (unit * 4) / p.steps;
+    const notes = [];
+    // スイングしたロールの2打目がループの終わりを越えるときは入れず、音の長さもループ内に収める
+    const add = (start, pitch, vel, dur) => {
+      if (start < loopEnd) notes.push({ pitch, start, dur: Math.min(dur, loopEnd - start), vel });
+    };
+    for (let bar = 0; bar < totalBars; bar++) {
+      events(p, bar).forEach((e) => {
+        const ch = CHANNELS.find((c) => c.id === e.ch);
+        const k = e.step % p.steps;
+        const start = bar * unit * 4 + snap(stepBeat(p, k) * unit);
+        const vel = MIDI_VELOCITY[e.cell];
+        if (e.roll) {
+          const half = snap(stepLen / 2);
+          add(start, ch.note, vel, snap(half / 2));
+          add(start + half, ch.note, Math.round(vel * 0.8), snap(half / 2));
+        } else {
+          add(start, ch.note, vel, snap(stepLen / 2));
+        }
+      });
+    }
+    return notes;
+  }
+
   // Standard MIDI File（形式0、10ch）。loopBars 小節ぶん並べる
   function toMidi(p, opts) {
     const o = opts || {};
@@ -745,27 +777,7 @@
     const bpm = clamp(Number(o.bpm) || 100, 20, 300);
     const totalBars = Math.max(p.bars, Number(o.bars) || p.bars);
     const loopEnd = totalBars * ppq * 4;
-    const stepTicks = (ppq * 4) / p.steps;
-    const notes = [];
-    // スイングしたロールの2打目がループの終わりを越えるときは入れず、音の長さもループ内に収める
-    const add = (tick, note, vel, len) => {
-      if (tick < loopEnd) notes.push([tick, note, vel, Math.min(len, loopEnd - tick)]);
-    };
-    for (let bar = 0; bar < totalBars; bar++) {
-      events(p, bar).forEach((e) => {
-        const ch = CHANNELS.find((c) => c.id === e.ch);
-        const k = e.step % p.steps;
-        const tick = bar * ppq * 4 + Math.round(stepBeat(p, k) * ppq);
-        const vel = MIDI_VELOCITY[e.cell];
-        if (e.roll) {
-          const half = Math.round(stepTicks / 2);
-          add(tick, ch.note, vel, Math.round(half / 2));
-          add(tick + half, ch.note, Math.round(vel * 0.8), Math.round(half / 2));
-        } else {
-          add(tick, ch.note, vel, Math.round(stepTicks / 2));
-        }
-      });
-    }
+    const notes = toNotes(p, { bars: totalBars, ppq }).map((n) => [n.start, n.pitch, n.vel, n.dur]);
     const msgs = [];
     notes.forEach(([tick, note, vel, len]) => {
       msgs.push([tick, 1, [0x99, note, vel]]);
@@ -970,7 +982,7 @@
     classic, normalize, events, stepBeat, hitCount, isEmpty, cycleCell, template,
     hintsFromChords, hintsFromBeat, genreFromHints, score, fresh, mutate, regrid, cross, breed, suggest, evolve, addLike,
     similarity, changes, near, jump, withTaste, FAMILY,
-    encode, decode, toText, toMidi, pickClassic, randomName,
+    encode, decode, toText, toNotes, toMidi, pickClassic, randomName,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
