@@ -166,8 +166,17 @@
   const PLAIN_GENRES = ['pop', 'trap', 'reggaeton', 'techno', 'reggae', 'ballad'];
   const DOMINANT_GENRES = ['funk', 'shuffle', 'jazz'];
   const STYLE_DENSITY = { whole: 0.75, pad: 0.75, quarter: 0.95, strum: 1, alberti: 0.95, arp: 1, arp3: 1, eighth: 1.05, sync: 1.05, offbeat: 1.05, arp16: 1.25 };
+  // 👎 で「違う系統」へ移るときのまとまり
+  const FAMILY = {
+    pop: 'band', ballad: 'band', funk: 'band',
+    boombap: 'hiphop', lofi: 'hiphop', trap: 'hiphop',
+    house: 'club', techno: 'club', disco: 'club',
+    garage: 'break', dnb: 'break', breaks: 'break',
+    reggaeton: 'latin', afro: 'latin', bossa: 'latin', reggae: 'latin',
+    shuffle: 'swing', jazz: 'swing',
+  };
   // URL や保存データから来た名前（constructor など）を、Object の既定のプロパティと取り違えない
-  [CLASSICS, GENRES, STYLE_GENRES, STYLE_DENSITY].forEach((table) => Object.setPrototypeOf(table, null));
+  [CLASSICS, GENRES, STYLE_GENRES, STYLE_DENSITY, FAMILY].forEach((table) => Object.setPrototypeOf(table, null));
 
   const WORDS = [
     ['Velvet', 'Rusty', 'Neon', 'Hollow', 'Paper', 'Liquid', 'Dusty', 'Static', 'Golden', 'Midnight', 'Copper', 'Crooked',
@@ -784,6 +793,103 @@
     ]);
   }
 
+  // 2つのパターンの近さ（0〜1）。拍の位置をそろえて、音ごとに鳴る位置の重なりを比べる
+  const SIM_WEIGHT = { bd: 3, sd: 2.5, cp: 1.5, ch: 1, oh: 1, lt: 0.8, rs: 0.8, cy: 0.8 };
+  function similarity(a, b) {
+    if (!a || !b) return 0;
+    const bars = Math.max(a.bars, b.bars);
+    const onsets = (p, ch) => {
+      const set = new Set();
+      const t = p.tracks[ch];
+      for (let bar = 0; bar < bars; bar++) {
+        for (let k = 0; k < p.steps; k++) {
+          if (t[(bar % p.bars) * p.steps + k] !== '.') set.add(bar * 48 + (k * 48) / p.steps);
+        }
+      }
+      return set;
+    };
+    let sum = 0;
+    let total = 0;
+    IDS.forEach((ch) => {
+      const x = onsets(a, ch);
+      const y = onsets(b, ch);
+      if (!x.size && !y.size) return;
+      let both = 0;
+      x.forEach((v) => { if (y.has(v)) both += 1; });
+      sum += SIM_WEIGHT[ch] * (both / (x.size + y.size - both));
+      total += SIM_WEIGHT[ch];
+    });
+    return 0.8 * (total ? sum / total : 1) + 0.2 * (a.genre === b.genre ? 1 : 0);
+  }
+
+  // 👍: 今を親にした子のうち、聞いて分かるくらいに違い、でも同じ感じのもの（近さ 0.8 前後）
+  function near(current, opts) {
+    const o = opts || {};
+    const rng = o.random || Math.random;
+    const genre = o.genre && GENRES[o.genre] ? o.genre : current.genre || 'pop';
+    let best = null;
+    let bestGap = Infinity;
+    // 型の決まったジャンル（レゲトンなど）で鳴る位置が変わらないときは、強弱や音色の違う子を返す
+    let fallback = null;
+    let lowest = Infinity;
+    const consider = (child) => {
+      const s = similarity(current, child);
+      const gap = Math.abs(s - 0.8);
+      if (s < 0.95 && gap < bestGap) {
+        best = child;
+        bestGap = gap;
+      }
+      if (s < lowest) {
+        fallback = child;
+        lowest = s;
+      }
+    };
+    for (let n = 0; n < 6; n++) consider(evolve(current, o));
+    for (let n = 0; n < 4 && !best; n++) {
+      const child = mutate(current, genre, rng, 0.12 + n * 0.06);
+      child.name = randomName(rng);
+      consider(child);
+    }
+    return best || fallback;
+  }
+
+  // 👎: 違う系統へ跳ぶ。ジャンルを決めていなければ別のまとまりのジャンルへ、決めていればその中で今と一番違う形へ
+  function jump(current, opts) {
+    const o = opts || {};
+    const rng = o.random || Math.random;
+    let genre = o.genre && GENRES[o.genre] ? o.genre : null;
+    if (!genre) {
+      const from = current && GENRES[current.genre] ? current.genre : null;
+      const weights = (o.hints && o.hints.weights) || {};
+      genre = weighted(GENRE_IDS.filter((id) => id !== from).map((id) => {
+        const w = weights[id] == null ? 1 : weights[id];
+        return [id, w * (from && FAMILY[id] === FAMILY[from] ? 0.1 : 1)];
+      }), rng);
+    }
+    let best = null;
+    let bestValue = -Infinity;
+    for (let n = 0; n < 6; n++) {
+      const candidate = fresh(genre, o.hints, rng);
+      const v = score(candidate, genre, o.hints) - (current ? similarity(current, candidate) : 0) + (rng() - 0.5) * 0.1;
+      if (v > bestValue) {
+        best = candidate;
+        bestValue = v;
+      }
+    }
+    return best;
+  }
+
+  // 👍・👎 の積み重ね（ジャンルごとの点数 -5〜5）で、ジャンルの選ばれやすさを変える
+  function withTaste(hints, taste) {
+    if (!hints || !hints.weights || !taste) return hints;
+    const weights = {};
+    Object.keys(hints.weights).forEach((id) => {
+      const s = Object.hasOwn(taste, id) ? Number(taste[id]) || 0 : 0;
+      weights[id] = hints.weights[id] * Math.exp(0.5 * clamp(s, -5, 5));
+    });
+    return Object.assign({}, hints, { weights });
+  }
+
   // コード画面の D キーで、コードに合いやすい定番リズムを選ぶ
   function pickClassic(hints, rng, exclude) {
     const ids = Object.keys(CLASSICS).filter((id) => !(exclude || []).includes(id));
@@ -794,6 +900,7 @@
     CHANNELS, IDS, CELLS, VELOCITY, CLASSICS, GENRES, GENRE_IDS,
     classic, normalize, events, stepBeat, hitCount, isEmpty, cycleCell, template,
     hintsFromChords, hintsFromBeat, genreFromHints, score, fresh, mutate, regrid, cross, breed, suggest, evolve, addLike,
+    similarity, near, jump, withTaste, FAMILY,
     encode, decode, toText, toMidi, pickClassic, randomName,
   };
 

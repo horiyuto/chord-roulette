@@ -63,6 +63,43 @@ test('👍 の子は、まったく新しいパターンより親に似ている
   assert.ok(pool.some((e) => e.code === R.encode(p)), 'the most liked parent is kept');
 });
 
+test('👍 は今に近い子、👎 は別の系統へ跳ぶ。どちらも好みの点数でジャンルを寄せる', () => {
+  const rng = S.mulberry32(9);
+  const hip = R.classic('hiphop');
+  assert.equal(R.similarity(hip, hip), 1);
+  assert.ok(R.similarity(hip, R.classic('four')) < 0.6);
+
+  const hints = R.hintsFromChords({ bpm: 92, style: 'quarter', mode: 'major', tones: [3, 3, 3, 3], bassOnsets: [0, 2] });
+  let near = 0;
+  let jump = 0;
+  let otherFamily = 0;
+  for (let n = 0; n < 40; n++) {
+    const parent = R.suggest({ genre: 'boombap', random: rng });
+    const child = R.near(parent, { hints, random: rng });
+    assert.equal(child.genre, 'boombap');
+    assert.ok(R.similarity(parent, child) < 0.995, 'a 👍 child is never the same beat');
+    near += R.similarity(parent, child);
+    const far = R.jump(parent, { hints, random: rng });
+    assert.notEqual(far.genre, 'boombap');
+    if (R.FAMILY[far.genre] !== R.FAMILY.boombap) otherFamily += 1;
+    jump += R.similarity(parent, far);
+  }
+  assert.ok(near / 40 > jump / 40 + 0.25, `${near / 40} vs ${jump / 40}`);
+  assert.ok(otherFamily >= 32, `${otherFamily}/40 jumps leave the hip-hop family`);
+
+  // ジャンルを決めているときの 👎 は、そのジャンルのまま今と違う形へ
+  const parent = R.suggest({ genre: 'house', random: rng });
+  const far = R.jump(parent, { genre: 'house', random: rng });
+  valid(far, 'house');
+  assert.ok(R.similarity(parent, far) < R.similarity(parent, R.near(parent, { genre: 'house', random: rng })));
+
+  const liked = R.withTaste(hints, { jazz: 5, trap: -5, constructor: 3 });
+  assert.ok(liked.weights.jazz > hints.weights.jazz * 10);
+  assert.ok(liked.weights.trap < hints.weights.trap / 10);
+  assert.equal(liked.weights.pop, hints.weights.pop);
+  assert.equal(R.withTaste(null, { jazz: 5 }), null);
+});
+
 test('コードからドラムへ: テンポ・弾き方・響き・ベースの位置がジャンルとキックに効く', () => {
   assert.equal(top(R.hintsFromChords({ bpm: 172, style: 'eighth' }), 1)[0], 'dnb');
   assert.equal(top(R.hintsFromChords({ bpm: 128, style: 'offbeat' }), 1)[0], 'house');

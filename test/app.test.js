@@ -97,6 +97,7 @@ function openApp(hash, entries, { random = Math.random, theory = T, rhythm = R, 
     node: (id) => nodes.get(id), entries: () => JSON.parse(storage.get(historyKey)), window, document, location, previews,
     drumPreviews, kits, downloads, clipboard,
     settings: () => JSON.parse(storage.get('chord-roulette:settings')),
+    store: (key) => JSON.parse(storage.get(key) || 'null'),
     songs: () => JSON.parse(storage.get('chord-roulette:songs')),
     beats: () => JSON.parse(storage.get('chord-roulette:beats') || '[]'),
     names: () => nodes.get('bars').children.map((card) => card.html.match(/<span class="name">([^<]+)</)[1]),
@@ -113,6 +114,21 @@ function openApp(hash, entries, { random = Math.random, theory = T, rhythm = R, 
     tab(v) {
       nodes.get('tabs').click({ target: { closest: () => ({ dataset: { v } }) } });
     },
+    target(v) {
+      nodes.get('target').click({ target: { closest: () => ({ dataset: { v } }) } });
+    },
+  };
+}
+
+// 毎回同じ結果になる乱数
+function seeded(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
@@ -165,7 +181,7 @@ test('key options are updated in place instead of being rebuilt', () => {
 test('phone choices commit to the loop and keep the labels, settings and live playback in sync', () => {
   const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', []);
   app.node('play').click();
-  for (const [id, label, value] of [['key', 'G', '7'], ['style', 'Arp', 'arp'], ['rhythm', 'Bossa', 'bossa']]) {
+  for (const [id, label, value] of [['key', 'G', '7'], ['style', 'Arp', 'arp'], ['genre', 'Bossa', 'bossa']]) {
     const picker = app.node(`${id}Picker`);
     const buttons = picker.querySelector('.choices').children;
     const choice = buttons.find((b) => b.textContent === label);
@@ -181,8 +197,8 @@ test('phone choices commit to the loop and keep the labels, settings and live pl
   assert.deepEqual(app.names(), ['G', 'C']);
   assert.equal(new URLSearchParams(app.location.hash.slice(1)).get('k'), '7');
   const playback = app.window.ChordAudio.Player.getState();
-  assert.deepEqual([playback.style, playback.rhythm], ['arp', 'bossa']);
-  assert.deepEqual([app.settings().style, app.settings().rhythm], ['arp', 'bossa']);
+  assert.deepEqual([playback.style, playback.rhythm, playback.beat.genre], ['arp', 'box', 'bossa']);
+  assert.deepEqual([app.settings().style, app.settings().genre], ['arp', 'bossa']);
 
   app.location.hash = '#m=minor&k=1&c=Im.m_IVm.m&t=80&b=2';
   app.window.hashchange();
@@ -283,30 +299,38 @@ test('固定した小節はシャッフルでも残り、キーを変えても�
   assert.deepEqual(openApp(app.location.hash, []).names(), app.names());
 });
 
-test('each tab rerolls only its own part; switching tabs keeps the loop, tempo and playback', () => {
-  const app = openApp('#m=major&k=0&c=I.maj_VIm.m_IV.maj_V.dom7&t=96&b=4&mel=old-tune', [], { settings: { melody: 'busy' } });
+test('🎹 / 🎹🥁 / 🥁 picks what 🎲 changes; tabs only switch the view and keep the loop, tempo and playback', () => {
+  const app = openApp('#m=major&k=0&c=I.maj_VIm.m_IV.maj_V.dom7&t=96&b=4&mel=old-tune', [], { settings: { melody: 'busy' }, random: seeded(7) });
   const player = app.window.ChordAudio.Player;
   app.node('play').click();
-  const drums = app.hashParam('rhythm');
-  const before = app.names();
+  assert.equal(app.settings().target, 'both');
+  assert.equal(app.hashParam('rhythm'), 'eight');
+  let before = app.names();
 
   app.node('roll').click();
-  assert.equal(app.hashParam('rhythm'), drums, 'chord 🎲 keeps the drums');
+  assert.notDeepEqual(app.names(), before, '🎹🥁 changes the chords');
+  assert.equal(app.hashParam('rhythm'), 'box', '🎹🥁 changes the drums');
+  const drums = app.hashParam('d');
+
+  app.target('chords');
+  assert.equal(app.settings().target, 'chords');
+  before = app.names();
+  app.node('roll').click();
   assert.notDeepEqual(app.names(), before);
+  assert.equal(app.hashParam('d'), drums, '🎹 keeps the drums');
 
   app.tab('drums');
   assert.equal(app.node('app').dataset.tab, 'drums');
   assert.equal(app.settings().tab, 'drums');
+  app.target('drums');
   const chords = app.names();
-  app.node('beatRoll').click();
-  assert.deepEqual(app.names(), chords, 'drum 🎲 keeps the chords');
-  assert.equal(app.hashParam('rhythm'), 'box');
-  assert.ok(app.hashParam('d'));
+  app.node('roll').click();
+  assert.deepEqual(app.names(), chords, '🥁 keeps the chords');
+  assert.notEqual(app.hashParam('d'), drums);
   assert.equal(app.beat().name, R.decode(app.hashParam('d')).name, 'the next drum step already plays the new beat');
 
   app.tab('chords');
   assert.deepEqual(app.names(), chords);
-  assert.equal(app.hashParam('rhythm'), 'box');
   assert.equal(app.node('bpm').value, 96);
   assert.equal(player.playing, true);
   assert.equal(player.starts, 1, 'switching tabs does not restart playback');
@@ -316,6 +340,7 @@ test('each tab rerolls only its own part; switching tabs keeps the loop, tempo a
   assert.ok(!('melody' in sound));
   assert.equal(app.hashParam('mel'), null);
   assert.equal(app.node('lockDrums'), undefined);
+  assert.equal(app.node('rhythm'), undefined, 'the Chords tab has no rhythm picker');
 });
 
 test('drum suggestions follow the chords, and chord suggestions follow the drums', () => {
@@ -323,16 +348,20 @@ test('drum suggestions follow the chords, and chord suggestions follow the drums
   const rhythm = Object.assign({}, R, { suggest: (opts) => { seen.push(opts); return R.suggest(opts); } });
   const colors = [];
   const theory = Object.assign({}, T, { generate: (opts, ...rest) => { colors.push(opts.color); return T.generate(opts, ...rest); } });
-  const app = openApp('#m=minor&k=9&c=Im.m7_IVm.m7_bVII.dom7_Im.m9&t=124&b=4&style=offbeat&rhythm=jazz', [], { rhythm, theory });
+  const app = openApp('#m=minor&k=9&c=Im.m7_IVm.m7_bVII.dom7_Im.m9&t=124&b=4&style=offbeat&rhythm=hiphop', [], { rhythm, theory });
+  app.node('play').click();
 
-  app.node('beatRoll').click();
+  app.target('drums');
+  app.node('roll').click();
   const hints = seen[0].hints;
   const top = Object.keys(hints.weights).sort((a, b) => hints.weights[b] - hints.weights[a]).slice(0, 3);
   assert.ok(top.includes('house'), `124 BPM offbeat chords lean to house: ${top}`);
   assert.deepEqual([...hints.bassOnsets], [0, 1, 2, 3], 'the kick is steered toward the offbeat style bass notes');
 
-  // ジャズのドラムに替えてからコードの 🎲 → 響きは 9th 系、弾き方は4分刻み
-  app.node('rhythm').change({ target: { value: 'jazz' } });
+  // ジャズのドラムに替えてからコードを選び直す → 響きは 9th 系、弾き方は4分刻み
+  app.node('genre').change({ target: { value: 'jazz' } });
+  assert.equal(app.beat().genre, 'jazz');
+  app.target('chords');
   app.node('roll').click();
   assert.equal(colors[colors.length - 1], 'rich');
   assert.equal(app.node('style').value, 'quarter');
@@ -344,25 +373,37 @@ test('drum suggestions follow the chords, and chord suggestions follow the drums
   app.node('color').click({ target: { closest: () => ({ dataset: { v: 'triad' } }) } });
   app.node('roll').click();
   assert.equal(colors[colors.length - 1], 'triad');
+
+  // 🎹🥁 は先にドラムを選び、同じ 🎲 でコードの弾き方もそのドラムに合わせる
+  app.target('both');
+  app.node('genre').change({ target: { value: 'reggae' } });
+  app.node('style').change({ target: { value: 'whole' } });
+  app.node('roll').click();
+  assert.equal(app.beat().genre, 'reggae');
+  assert.equal(app.node('style').value, R.hintsFromBeat(app.beat()).style);
 });
 
-test('👍 keeps the beat as a parent and moves to a child; ↶ goes back', () => {
-  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=92&b=2&rhythm=hiphop', []);
+test('🥁 👍 keeps the beat as a parent and moves to a close child; ↶ goes back', () => {
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=92&b=2&rhythm=hiphop', [], { random: seeded(3) });
   app.node('play').click();
-  app.tab('drums');
+  app.target('drums');
+  const chords = app.names();
   const parent = R.encode(R.classic('hiphop'));
-  app.node('beatLike').click();
+  app.node('like').click();
   assert.deepEqual(app.beats().map((e) => [e.code, e.likes]), [[parent, 1]]);
   const child = app.hashParam('d');
   assert.ok(R.decode(child));
   assert.notEqual(child, parent);
   assert.equal(app.hashParam('rhythm'), 'box');
+  assert.equal(R.decode(child).genre, 'boombap', '👍 stays in the same genre');
+  assert.deepEqual(app.names(), chords, '🥁 👍 keeps the chords');
+  assert.equal(app.store('chord-roulette:taste').genres.boombap, 1);
 
-  app.node('beatLike').click();
+  app.node('like').click();
   assert.equal(app.beats().length, 2);
-  app.node('beatBack').click();
+  app.node('back').click();
   assert.equal(app.hashParam('d'), child);
-  app.node('beatBack').click();
+  app.node('back').click();
   assert.equal(app.hashParam('rhythm'), 'hiphop');
   assert.equal(app.beat().classic, 'hiphop');
 
@@ -370,9 +411,127 @@ test('👍 keeps the beat as a parent and moves to a child; ↶ goes back', () =
   const seen = [];
   const rhythm = Object.assign({}, R, { suggest: (opts) => { seen.push(opts); return R.suggest(opts); } });
   const reopened = openApp('#m=major&k=0&c=I.maj_IV.maj&t=92&b=2', [], { rhythm, beats: app.beats() });
-  reopened.node('beatRoll').click();
+  reopened.node('roll').click();
   assert.deepEqual([...seen[0].pool.map((e) => e.likes)], [1, 1]);
   assert.equal(R.encode(seen[0].pool[1].pattern), parent);
+});
+
+test('🎹 👍 keeps the flow and swaps one bar for a close chord; it stars the progression and is learned', () => {
+  const app = openApp('#m=major&k=0&c=IV.maj_V.maj_IIIm.m_VIm.m&t=90&b=4', [], { random: seeded(11) });
+  app.target('chords');
+  const before = app.names();
+  const liked = app.entries()[0].code;
+  app.node('like').click();
+  const after = app.names();
+  assert.equal(after.filter((n, i) => n !== before[i]).length, 1, 'only one bar changes');
+  const entry = app.entries().find((h) => h.code === liked);
+  assert.equal(entry.fav, true, '👍 stars the progression in ☆');
+  const taste = app.store('chord-roulette:taste').chords;
+  assert.equal(taste['IV.maj'], 1);
+  assert.equal(taste['IV>V'], 1);
+  assert.equal(app.node('toast').textContent, '👍');
+
+  app.node('back').click();
+  assert.deepEqual(app.names(), before);
+
+  const eight = openApp('#m=major&k=0&c=I.maj_V.maj_VIm.m_IV.maj_I.maj_V.maj_IV.maj_V.maj&t=90&b=8', [], { random: seeded(5), settings: { target: 'chords' } });
+  const was = eight.names();
+  eight.node('like').click();
+  const changed = eight.names().filter((n, i) => n !== was[i]).length;
+  assert.ok(changed >= 1 && changed <= 2, `8 bars: ${changed} bars change`);
+});
+
+test('👎 jumps both parts to a different family; it is learned and ↶ undoes it in one step', () => {
+  const app = openApp('#m=major&k=0&c=I.maj_V.maj_VIm.m_IV.maj&t=90&b=4&rhythm=hiphop', [], { random: seeded(21) });
+  app.node('play').click();
+  const before = app.names();
+  app.node('dislike').click();
+  const beat = app.beat();
+  assert.notEqual(beat.genre, 'boombap');
+  assert.equal(app.hashParam('rhythm'), 'box');
+  const changed = app.names().filter((n, i) => n !== before[i]).length;
+  assert.ok(changed >= 2, `the chords jump too: ${changed} bars`);
+  const taste = app.store('chord-roulette:taste');
+  assert.equal(taste.genres.boombap, -1);
+  assert.equal(taste.chords['I.maj'], -1);
+
+  app.node('back').click();
+  assert.deepEqual(app.names(), before);
+  assert.equal(app.hashParam('rhythm'), 'hiphop');
+  assert.deepEqual(app.store('chord-roulette:taste'), { chords: {}, genres: {} }, '↶ also forgets what 👎 taught');
+
+  // 何度押しても、同じ系統（ヒップホップ系）にはまず戻らない
+  const families = [];
+  for (let n = 0; n < 12; n++) {
+    const from = app.beat();
+    app.node('dislike').click();
+    families.push(R.FAMILY[from.genre] !== R.FAMILY[app.beat().genre]);
+  }
+  assert.ok(families.filter(Boolean).length >= 9, `${families}`);
+
+  // 全部固定したコードは 👎 でも変わらず、ドラムだけ跳ぶ
+  const locked = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], { random: seeded(2) });
+  locked.clickBar(0, '.lock');
+  locked.clickBar(1, '.lock');
+  const kept = locked.names();
+  locked.node('dislike').click();
+  assert.deepEqual(locked.names(), kept);
+  assert.equal(locked.hashParam('rhythm'), 'box');
+
+  // maj／min や小節数の切り替えも ↶ で戻せる
+  const code = 'I.maj_IV.maj_V.maj_VIm.m';
+  const modes = openApp(`#m=major&k=2&c=${code}&t=90&b=4`, []);
+  modes.node('mode').click({ target: { closest: () => ({ dataset: { v: 'minor' } }) } });
+  modes.node('barCount').click({ target: { closest: () => ({ dataset: { v: '8' } }) } });
+  assert.deepEqual([modes.hashParam('m'), modes.hashParam('b')], ['minor', '8']);
+  modes.node('back').click();
+  assert.deepEqual([modes.hashParam('m'), modes.hashParam('b')], ['minor', '4']);
+  modes.node('back').click();
+  assert.deepEqual([modes.hashParam('m'), modes.hashParam('k'), modes.hashParam('c')], ['major', '2', code]);
+});
+
+test('each part can be muted from its tab; old "drums off" settings and links open with the drums muted', () => {
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', []);
+  const player = app.window.ChordAudio.Player;
+  assert.deepEqual(player.muted, { chords: false, drums: false });
+  app.node('muteDrums').click();
+  assert.deepEqual(player.muted, { chords: false, drums: true });
+  assert.equal(app.node('muteDrums')['aria-pressed'], 'true');
+  assert.equal(app.node('muteDrums').textContent, '🔇');
+  assert.equal(app.node('app').dataset.muted, 'drums');
+  app.node('muteChords').click();
+  app.node('muteDrums').click();
+  assert.deepEqual(player.muted, { chords: true, drums: false });
+  assert.deepEqual(app.settings().muted, { chords: true, drums: false });
+  app.node('play').click();
+  assert.deepEqual(player.muted, { chords: true, drums: false }, 'playback starts with the saved mute');
+
+  const reopened = openApp('', [], { settings: app.settings() });
+  assert.deepEqual(reopened.window.ChordAudio.Player.muted, { chords: true, drums: false });
+
+  const oldSettings = openApp('', [], { settings: { rhythm: 'none' } });
+  assert.deepEqual(oldSettings.window.ChordAudio.Player.muted, { chords: false, drums: true });
+  assert.equal(oldSettings.hashParam('rhythm'), 'eight');
+  const oldLink = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2&rhythm=none', []);
+  assert.deepEqual(oldLink.window.ChordAudio.Player.muted, { chords: false, drums: true });
+});
+
+test('the drum tab shows the pattern picture; the step grid opens from ⚙ only when asked', () => {
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2&rhythm=bossa', []);
+  const pattern = app.node('pattern');
+  assert.equal(pattern.hidden, false);
+  assert.equal(app.node('grid').hidden, true);
+  assert.match(pattern.html, /^<svg viewBox="0 0 200 200"/);
+  const bossa = R.classic('bossa');
+  assert.equal((pattern.html.match(/<g data-k=/g) || []).length, bossa.steps * bossa.bars, 'one spoke per step');
+  assert.equal((pattern.html.match(/class="d /g) || []).length, R.hitCount(bossa));
+
+  app.node('showGrid').click();
+  assert.equal(pattern.hidden, true);
+  assert.equal(app.node('grid').hidden, false);
+  assert.equal(app.node('showGrid')['aria-pressed'], 'true');
+  assert.equal(app.settings().showGrid, true);
+  assert.equal(openApp('', [], { settings: app.settings() }).node('grid').hidden, false);
 });
 
 test('editing a step turns a preset into My beat that is shared by URL and settings', () => {

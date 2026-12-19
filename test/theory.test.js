@@ -291,11 +291,9 @@ test('増やしたリズムも3連・弱い音・2小節でひと回りするパ
   assert.deepEqual(beats('bossa', 'rs', 1), [1, 2.5]);
   assert.equal(R.classic('nope'), null);
 
-  const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-  const select = html.match(/<select id="rhythm"[^>]*>([\s\S]*?)<\/select>/)[1];
-  const patterns = Array.from(select.matchAll(/<option value="(\w+)"/g), (m) => m[1]);
-  ['none', 'eight', 'four', 'half', 'box'].forEach((saved) => assert.ok(patterns.includes(saved), saved));
-  patterns.filter((pattern) => pattern !== 'none' && pattern !== 'box').forEach((pattern) => {
+  const patterns = Object.keys(R.CLASSICS);
+  ['eight', 'four', 'half'].forEach((saved) => assert.ok(patterns.includes(saved), saved));
+  patterns.forEach((pattern) => {
     const p = R.classic(pattern);
     assert.ok(p, pattern);
     assert.equal(R.decode(R.encode(p)).tracks.bd, p.tracks.bd, pattern);
