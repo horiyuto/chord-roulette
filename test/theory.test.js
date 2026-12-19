@@ -288,7 +288,7 @@ test('増やしたリズムも3連・弱い音・2小節でひと回りするパ
   assert.deepEqual(events('nope'), []);
 
   const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-  const select = html.match(/<select id="rhythm">([\s\S]*?)<\/select>/)[1];
+  const select = html.match(/<select id="rhythm"[^>]*>([\s\S]*?)<\/select>/)[1];
   const patterns = Array.from(select.matchAll(/<option value="(\w+)"/g), (m) => m[1]);
   ['none', 'eight', 'four', 'half'].forEach((saved) => assert.ok(patterns.includes(saved), saved));
   const sounds = ['kick', 'snare', 'hat', 'open', 'clap', 'rim', 'ride'];
@@ -335,7 +335,7 @@ test('弾き方は1小節の中で拍どおりに鳴り、保存済みの白玉�
   assert.deepEqual(stroke(1.5), [67, 64, 60]);
 
   const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-  const select = html.match(/<select id="style">([\s\S]*?)<\/select>/)[1];
+  const select = html.match(/<select id="style"[^>]*>([\s\S]*?)<\/select>/)[1];
   const styles = Array.from(select.matchAll(/<option value="(\w+)"/g), (m) => m[1]);
   ['whole', 'quarter', 'arp'].forEach((saved) => assert.ok(styles.includes(saved), saved));
   styles.forEach((style) => {
