@@ -326,6 +326,7 @@
     }
     return R.withTaste(R.hintsFromChords({
       bpm: state.bpm,
+      keyPc: state.keyPc,
       style: state.style,
       mode: state.mode,
       tones: state.chords.map((c) => (T.QUALITIES[c.q] ? T.QUALITIES[c.q].iv.length : 3)),

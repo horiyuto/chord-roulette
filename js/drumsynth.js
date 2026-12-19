@@ -113,12 +113,14 @@
     };
   }
 
-  function pick(range, rng, name) {
+  function pick(range, rng, name, position) {
     if (range.length === 1) return range[0];
-    if (PARAMS[NAMES.indexOf(name)][3] === 'int') return range[Math.floor(rng() * range.length)];
+    const u = position == null ? rng() : position;
+    const curve = PARAMS[NAMES.indexOf(name)][3];
+    if (curve === 'int') return range[Math.floor(u * range.length)];
     const [lo, hi] = range;
-    if (PARAMS[NAMES.indexOf(name)][3] === 'log' && lo > 0) return lo * Math.pow(hi / lo, rng());
-    return lo + (hi - lo) * rng();
+    if (curve === 'log' && lo > 0) return lo * Math.pow(hi / lo, u);
+    return lo + (hi - lo) * u;
   }
 
   function rolesFor(ch, genre) {
@@ -126,24 +128,85 @@
     return Object.assign({}, role, (FLAVORS[genre] || {})[ch]);
   }
 
-  function randomPatch(ch, genre, rng) {
+  function voice(ch, genre, rng, shape = {}) {
     const role = rolesFor(ch, genre);
     const values = {};
-    Object.keys(role).forEach((name) => { values[name] = pick(role[name], rng, name); });
-    return patch(values);
+    Object.keys(role).forEach((name) => { values[name] = pick(role[name], rng, name, shape[name]); });
+    return values;
   }
 
-  // チャンネルごとに音色を作る。オープンハットはクローズと同じシンバルを長く鳴らした音にする
-  function randomKit(genre, rng) {
-    const kit = {};
-    ['bd', 'sd', 'cp', 'ch', 'lt', 'rs', 'cy'].forEach((ch) => { kit[ch] = randomPatch(ch, genre, rng); });
+  function randomPatch(ch, genre, rng) {
+    return patch(voice(ch, genre, rng));
+  }
+
+  // キックの落ち着く音を、元の低さに近い主音か完全5度に寄せる
+  function tune(hz, keyPc) {
+    if (!Number.isInteger(keyPc)) return hz;
+    const note = 69 + 12 * Math.log2(hz / 440);
+    const nearest = (pc) => pc + 12 * Math.round((note - pc) / 12);
+    const root = nearest(keyPc);
+    const fifth = nearest(keyPc + 7);
+    const pitch = Math.abs(root - note) < Math.abs(fifth - note) ? root : fifth;
+    return 440 * Math.pow(2, (pitch - 69) / 12);
+  }
+
+  // キット全体でアタックの硬さと余韻を決め、ジャンルごとの幅の中で各パートを組み合わせる
+  function randomKit(genre, rng, { keyPc, gaps = {} } = {}) {
+    const soft = ['lofi', 'ballad', 'jazz', 'bossa'].includes(genre);
+    const hard = ['techno', 'dnb', 'breaks'].includes(genre);
+    const bite = soft ? 0.1 + 0.4 * rng() : hard ? 0.5 + 0.45 * rng() : 0.12 + 0.76 * rng();
+    const air = 0.15 + 0.7 * rng();
+    const metal = rng() < 0.25 + 0.5 * bite;
+    const bd = voice('bd', genre, rng, {
+      freq: 0.25 + 0.5 * rng(), sweep: bite, sweepTime: 1 - bite, click: bite,
+      noiseFreq: bite, noiseDecay: 1 - bite, oscDecay: 0.35 + 0.5 * air, drive: 0.2 + 0.5 * bite,
+    });
+    bd.freq = tune(bd.freq, keyPc);
+    bd.eqFreq = bd.freq * (1.3 + bite);
+    if (bite < 0.6) bd.wave = 0;
+
+    const sd = voice('sd', genre, rng, {
+      sweep: bite, sweepTime: 1 - bite, click: bite, noiseFreq: bite,
+      oscDecay: air, noiseDecay: 1 - air, mix: 0.35 + 0.5 * bite,
+    });
+    // 直線のノイズは指数より長く残る。クラップの3連の立ち上がりと余韻を分ける
+    if (sd.noiseEnv === 1) sd.noiseDecay *= 0.4;
+    const cp = voice('cp', genre, rng, { noiseFreq: bite, noiseDecay: air, noiseQ: 1 - bite });
+
+    const lt = voice('lt', genre, rng, { sweep: bite, sweepTime: 1 - bite, oscDecay: air });
+    lt.freq = bd.freq * (rng() < 0.5 ? 2 : 3);
+    lt.level *= 0.8;
+    const rs = voice('rs', genre, rng, { click: bite, noiseFreq: bite, oscDecay: 1 - air });
+    rs.freq = lt.freq * (metal ? 7 : 5);
+    rs.fm = metal ? 8 + 12 * bite : 0;
+    rs.fmRate = rs.freq * 1.41;
+
+    const ch = voice('ch', genre, rng, {
+      fm: metal ? 0.75 : 0.25, mix: metal ? 0.35 : 0.9, noiseFreq: bite, eqGain: bite,
+      oscDecay: 1 - air, noiseDecay: 1 - air,
+    });
+    ch.fmRate = ch.freq * (metal ? 3.17 : 2.41);
     const open = rolesFor('oh', genre);
-    kit.oh = patch(Object.assign({}, kit.ch, {
-      oscDecay: pick(open.oscDecay, rng, 'oscDecay'),
-      noiseDecay: pick(open.noiseDecay, rng, 'noiseDecay'),
+    const oh = Object.assign({}, ch, {
+      oscDecay: pick(open.oscDecay, rng, 'oscDecay', air),
+      noiseDecay: pick(open.noiseDecay, rng, 'noiseDecay', air),
       level: pick(open.level, rng, 'level'),
-      click: kit.ch.click * 0.5,
-    }));
+      click: ch.click * 0.5,
+    });
+    const cy = voice('cy', genre, rng, { noiseFreq: bite, eqGain: bite, oscDecay: air, noiseDecay: air });
+    cy.freq = ch.freq * 0.73;
+    cy.pan = -ch.pan;
+
+    // 指数減衰は指定時間の半分で約 -30 dB。連打では次の音の芯を隠さない長さにする
+    const kit = { bd, sd, cp, ch, oh, lt, rs, cy };
+    Object.entries(kit).forEach(([id, v]) => {
+      if (gaps[id] != null) {
+        const limit = Math.max(id === 'bd' ? 200 : 45, gaps[id] * 1.8);
+        v.oscDecay = Math.min(v.oscDecay, limit);
+        v.noiseDecay = Math.min(v.noiseDecay, v.noiseEnv === 1 ? limit / 2 : limit);
+      }
+      kit[id] = patch(v);
+    });
     return kit;
   }
 
