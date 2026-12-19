@@ -11,15 +11,16 @@ import soundfile as sf
 from build_kits import ROOT, fetch
 
 REV = 'c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e'
-VCSL = f'https://raw.githubusercontent.com/sgossner/VCSL/{REV}/Chordophones/Zithers/Grand%20Piano,%20Steinway%20B/Sus/'
+VCSL = f'https://raw.githubusercontent.com/sgossner/VCSL/{REV}/Chordophones/Zithers/Grand%20Piano,%20Steinway%20B/'
 NOTES = {52: 'E3', 56: 'G#3', 60: 'C4', 64: 'E4', 68: 'G#4', 72: 'C5', 76: 'E5'}
 
 
 def sample(note, layer):
-    url = VCSL + f'JHPiano_Sus_Close_{quote(note)}_vl{layer}_rr1.wav'
+    pedal = 'NoSus' if layer == 4 else 'Sus'
+    url = VCSL + f'{pedal}/JHPiano_{pedal}_Close_{quote(note)}_vl{layer}_rr1.wav'
     x, rate = sf.read(fetch(url), always_2d=True)
-    # At 50 BPM even the longest chord, transposed up two semitones, fits in six seconds.
-    x = x[:6 * rate]
+    # The unpedalled strikes are only used for articulations up to 1.4 beats.
+    x = x[:(3 if layer == 4 else 6) * rate]
     # Align the close mics at the attack to keep the fundamental when folded down to mono.
     head = x[:rate // 3]
     lag = int(np.argmax(np.correlate(head[:, 0], head[64:-64, 1], 'valid'))) - 64
@@ -42,7 +43,7 @@ def main():
         'window.PianoSamples = {',
     ]
     for midi, note in NOTES.items():
-        for prefix, layer in [('p', 2), ('m', 3)]:
+        for prefix, layer in [('p', 2), ('m', 3), ('f', 4)]:
             lines.append(f"  {prefix}{midi}: '{sample(note, layer)}',")
     lines.extend(['};', ''])
     Path(ROOT, 'js', 'kits', 'piano.js').write_text('\n'.join(lines), encoding='ascii', newline='\n')

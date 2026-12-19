@@ -45,7 +45,6 @@ INSTRUMENTS = {
 KEYBOARDS = {
     "piano": ("Grand Piano.adg", "Ac Piano Upright.adg"),
     "rhodes": ("E-Piano Rhodish.adg", "Basic Suitcase Amp.adg"),
-    "wurli": ("E-Piano Wurli.adg", "Basic Wurly Amp.adg"),
     "fm": ("FM Piano Classic.adg", "FM Piano Bright Tines.adg"),
     "organ": ("Basic Tonewheel Organ.adg", "Organ Bandstand.adg", "Organ Analog.adg"),
 }
@@ -137,6 +136,8 @@ def validate(payload):
     if isinstance(bars, bool) or not isinstance(bars, int) or not 1 <= bars <= MAX_BARS:
         raise BridgeError("invalid", "bars must be 1..%d" % MAX_BARS, 400)
     keyboard = payload.get("keyboard")
+    if keyboard == "wurli":  # 旧版のページからの送信は現行の標準音色で受け取る
+        keyboard = "rhodes"
     if "keyboard" in payload and (not isinstance(keyboard, str) or keyboard not in KEYBOARDS):
         raise BridgeError("invalid", "unknown keyboard", 400)
     length = bars * 4.0

@@ -7,6 +7,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import live_bridge as bridge  # noqa: E402
@@ -94,7 +95,7 @@ class ValidateTest(unittest.TestCase):
 class SendSceneTest(unittest.TestCase):
     def test_new_keys_follow_the_keyboard_without_replacing_an_existing_instrument(self):
         for keyboard, rack in (("piano", "Grand Piano"), ("rhodes", "E-Piano Rhodish"),
-                               ("wurli", "E-Piano Wurli"), ("fm", "FM Piano Classic"),
+                               ("wurli", "E-Piano Rhodish"), ("fm", "FM Piano Classic"),
                                ("organ", "Organ Bandstand")):
             with self.subTest(keyboard=keyboard):
                 live = FakeLive()
@@ -173,6 +174,17 @@ class HttpTest(unittest.TestCase):
                 return res.status, dict(res.headers), res.read()
         except urllib.error.HTTPError as error:
             return error.code, dict(error.headers), error.read()
+
+    def test_legacy_keyboard_reuses_the_keys_track(self):
+        live = FakeLive(tracks=[{"name": "Keys", "type": "midi", "devices": [{"name": "My Piano"}]}])
+        with patch.object(bridge, "LiveClient") as client:
+            client.return_value.__enter__.return_value = live
+            status, _, body = self.request("POST", "https://horiyuto.github.io", dict(payload(), keyboard="wurli"),
+                                           {"Content-Type": "application/json"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["created_tracks"], [])
+        self.assertNotIn("load_browser_item", live.calls)
+        self.assertEqual(live.tracks[0]["clips"][8]["notes"][0]["pitch"], 60)
 
     def test_only_allowed_pages_can_send(self):
         json_type = {"Content-Type": "application/json"}
