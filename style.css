@@ -48,6 +48,27 @@ body {
   text-align: center;
 }
 
+/* ---- タブ ---- */
+.tabs { display: flex; justify-content: center; gap: 6px; margin-top: calc(-1 * clamp(8px, 2vh, 20px)); }
+
+.tabs button {
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 700;
+  padding: 6px 18px;
+  cursor: pointer;
+}
+
+.tabs button:hover { color: var(--text); }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+
+.app[data-tab="chords"] [data-only="drums"],
+.app[data-tab="drums"] [data-only="chords"] { display: none !important; }
+
 /* ---- 設定の帯 ---- */
 .controls {
   display: flex;
@@ -78,6 +99,8 @@ select {
 #key { font-weight: 700; }
 #bpm { width: 120px; }
 #bpmOut { min-width: 2em; font-variant-numeric: tabular-nums; font-weight: 600; }
+#swing { width: 90px; }
+#swingOut { min-width: 2.6em; font-variant-numeric: tabular-nums; color: var(--muted); }
 
 .touch-picker { display: none; }
 
@@ -226,8 +249,96 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 .tools .reroll { opacity: 0.45; }
 .bar:hover .tools .reroll, .tools .reroll:focus-visible { opacity: 1; }
 
+/* ---- ドラム ---- */
+.beat-head { margin: 0 0 12px; text-align: center; color: var(--muted); font-size: 0.9rem; }
+#beatName { color: var(--text); font-size: 1.25rem; margin-right: 6px; }
+
+.grid { display: grid; gap: 14px; }
+.grid.off { opacity: 0.55; }
+.grid-bar { display: grid; gap: 4px; }
+
+.row {
+  display: grid;
+  grid-template-columns: 2.8em repeat(var(--steps), minmax(0, 1fr));
+  gap: 4px;
+  align-items: stretch;
+}
+
+.row .ch {
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  padding: 0;
+}
+
+.row .ch:hover { color: var(--text); background: var(--panel-2); }
+
+.cell {
+  --c: var(--accent);
+  position: relative;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+
+.grid[data-bars="2"] .cell { height: 22px; }
+
+.cell.beat { background: #283041; }
+.cell.beat:not(:nth-child(2)) { margin-left: 5px; }
+.cell[data-ch="bd"] { --c: #f2b64c; }
+.cell[data-ch="sd"] { --c: #ff8fb1; }
+.cell[data-ch="cp"] { --c: #b59bff; }
+.cell[data-ch="ch"] { --c: #5fd3a0; }
+.cell[data-ch="oh"] { --c: #43c6c6; }
+.cell[data-ch="lt"] { --c: #6cb2ff; }
+.cell[data-ch="rs"] { --c: #ff9f5a; }
+.cell[data-ch="cy"] { --c: #d7dde8; }
+.cell.hit, .cell.accent { background: var(--c); }
+.cell.ghost { background: var(--c); opacity: 0.42; }
+.cell.roll { background: repeating-linear-gradient(90deg, var(--c) 0 34%, transparent 34% 50%); }
+.cell.accent::after {
+  content: "";
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  background: var(--bg);
+  opacity: 0.75;
+}
+.cell.now { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85); }
+.cell:hover { filter: brightness(1.25); }
+
+.partner { margin: 0; display: flex; justify-content: center; min-height: 30px; }
+
+.chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  padding: 4px 14px;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.chip:hover { color: var(--text); background: var(--panel-2); }
+#chordPartner span { transition: color 0.1s; }
+#chordPartner span.now { color: var(--accent); font-weight: 700; }
+
 /* ---- 主ボタン ---- */
-.actions { display: flex; gap: 20px; justify-content: center; align-items: center; }
+.actions { display: flex; gap: clamp(10px, 3vw, 20px); justify-content: center; align-items: center; }
 
 .btn {
   background: var(--panel-2);
@@ -257,7 +368,8 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   line-height: 1;
 }
 
-.actions #roll { width: 88px; height: 88px; font-size: 2.3rem; }
+.actions #roll, .actions #beatRoll { width: 88px; height: 88px; font-size: 2.3rem; }
+.actions #beatBack { width: 52px; height: 52px; font-size: 1.4rem; }
 #play.playing { border-color: var(--green); color: var(--green); }
 
 /* ---- 設定・履歴 ---- */
@@ -277,6 +389,22 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 
 .drawer > summary::-webkit-details-marker { display: none; }
 .drawer > summary:hover, .drawer[open] > summary { background: var(--panel-2); color: var(--text); }
+
+.more .tool {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.2rem;
+  cursor: pointer;
+}
+
+.more .tool:hover { background: var(--panel-2); color: var(--text); }
 
 .drawer[open] {
   flex-basis: 100%;
@@ -343,4 +471,11 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
 @media (max-width: 720px) {
   .bars { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .chord { min-height: 112px; }
+}
+
+@media (max-width: 640px) {
+  .row { grid-template-columns: 2.4em repeat(var(--steps), minmax(0, 1fr)); gap: 2px; }
+  .grid-bar { gap: 3px; }
+  .cell { border-radius: 4px; }
+  .cell.beat:not(:nth-child(2)) { margin-left: 3px; }
 }

@@ -3,12 +3,20 @@
   'use strict';
 
   const T = window.ChordTheory;
+  const R = window.RhythmBox;
   const A = window.ChordAudio;
   const BAR_COUNTS = [2, 4, 8];
+  const TABS = ['chords', 'drums'];
+  const KITS = ['synth', 'tr808', 'acoustic'];
   const STORE_SETTINGS = 'chord-roulette:settings';
   const STORE_HISTORY = 'chord-roulette:history';
+  const STORE_BEATS = 'chord-roulette:beats';
   // 'chord-roulette:songs'（以前の歌詞エディタの曲）は読み書きせず、そのまま残す
   const HISTORY_MAX = 40;
+  const BACK_MAX = 50;
+  const DOMINANTS = ['dom7', 'dom9', 'dom7b9', 'sus47'];
+  const CELL_NAMES = { '.': 'off', x: 'hit', X: 'accent', o: 'ghost', r: 'roll' };
+  const CELL_CLASS = { x: 'hit', X: 'accent', o: 'ghost', r: 'roll' };
 
   const $ = (id) => document.getElementById(id);
 
@@ -23,19 +31,35 @@
     outside: '0.2',
     feel: 'balanced',
     startTonic: false,
-    lockDrums: false,
     minorRef: 'tonic',
     historyFilter: 'all',
+    tab: 'chords',
+    genre: 'auto',
+    kit: 'synth',
+    beat: '',
   };
 
   const storedSettings = loadJson(STORE_SETTINGS, {});
   const state = Object.assign({}, defaults, storedSettings);
   if (!Object.hasOwn(T.FEELS, state.feel)) state.feel = defaults.feel;
+  if (!TABS.includes(state.tab)) state.tab = defaults.tab;
+  if (!KITS.includes(state.kit)) state.kit = defaults.kit;
+  if (state.genre !== 'auto' && !Object.hasOwn(R.GENRES, state.genre)) state.genre = defaults.genre;
   state.chords = [];
   state.bars = BAR_COUNTS.includes(Number(state.bars)) ? Number(state.bars) : 4;
   state.locks = Array.from({ length: state.bars }, () => false);
   let saved = loadJson(STORE_HISTORY, []);
   if (!Array.isArray(saved)) saved = [];
+  // ドラム画面で作ったパターン（コード画面の 🥁 では My beat）
+  let custom = R.decode(state.beat);
+  if (!custom) state.beat = '';
+  let likes = loadJson(STORE_BEATS, []);
+  if (!Array.isArray(likes)) likes = [];
+  likes = likes.filter((e) => e && typeof e.code === 'string' && R.decode(e.code));
+  const back = [];
+  const classics = {};
+  // 新しく選んだドラムで最初にコードの 🎲 を押したときだけ、弾き方もドラムに合わせる
+  let fitPending = false;
 
   function loadJson(key, fallback) {
     try {
@@ -74,6 +98,23 @@
     return state.chords.map((c) => T.bassNote(state.keyPc, c));
   }
 
+  // 今鳴らすドラム。定番のリズムも表に置き換えて、ドラム画面で同じように見せる
+  function currentBeat() {
+    if (state.rhythm === 'none') return null;
+    if (state.rhythm === 'box') return custom;
+    if (!classics[state.rhythm]) classics[state.rhythm] = R.classic(state.rhythm);
+    return classics[state.rhythm];
+  }
+
+  function blankBeat() {
+    return R.normalize({ name: R.randomName(Math.random), steps: 16, bars: 1, swing: 50, tracks: {} });
+  }
+
+  function beatLabel(beat) {
+    const genre = beat && R.GENRES[beat.genre];
+    return genre && genre.name !== beat.name ? `${beat.name} · ${genre.name}` : beat.name;
+  }
+
   // ---- 生成 ----
   function options(extra) {
     return Object.assign({
@@ -86,51 +127,64 @@
     }, extra);
   }
 
-  // 🎲: キーはそのまま、固定していない小節とドラムを変える
-  function roll() {
-    if (state.locks.every(Boolean) && state.lockDrums) {
-      toast('🔒');
-      return;
-    }
-    if (!state.locks.every(Boolean)) state.chords = T.generate(options(), state.chords, state.locks);
-    if (!state.lockDrums) shuffleDrums();
-    render(true);
+  // ドラムに合うコードの響き。⚙ の Chords を標準（3+7）のままにしているときだけ合わせる
+  function beatColor() {
+    const fit = R.hintsFromBeat(currentBeat());
+    return fit && state.color === defaults.color ? { color: fit.color } : {};
   }
 
-  function newChords() {
+  // ドラムが変わってから最初のコードの 🎲 では、弾き方もドラムに合わせる
+  function fitStyle() {
+    if (!fitPending) return;
+    fitPending = false;
+    const fit = R.hintsFromBeat(currentBeat());
+    if (!fit || fit.style === state.style) return;
+    state.style = fit.style;
+    const option = Array.from($('style').options).find((o) => o.value === fit.style);
+    toast(`🎹 ${option ? option.textContent : fit.style}`);
+  }
+
+  // コードの 🎲: ドラムはそのまま、固定していない小節を選び直す
+  function roll() {
     if (state.locks.every(Boolean)) {
       toast('🔒');
       return;
     }
-    state.chords = T.generate(options(), state.chords, state.locks);
+    fitStyle();
+    state.chords = T.generate(options(beatColor()), state.chords, state.locks);
     render(true);
   }
 
-  // ドラムのパターンだけを別のものへ（Style やコードは変えない）
+  // コードの様子（テンポ・弾き方・響き・ベースの位置）をドラムの手がかりにする
+  function drumHints() {
+    const v = voicings();
+    let onsets = [0];
+    if (A.styleEvents && v.length) {
+      onsets = Array.from(new Set(A.styleEvents(state.style, v[0], 36)
+        .filter((e) => e.inst === 'bass').map((e) => e.beat)));
+    }
+    return R.hintsFromChords({
+      bpm: state.bpm,
+      style: state.style,
+      mode: state.mode,
+      tones: state.chords.map((c) => (T.QUALITIES[c.q] ? T.QUALITIES[c.q].iv.length : 3)),
+      dominants: state.chords.filter((c) => DOMINANTS.includes(c.q)).length,
+      bassOnsets: onsets,
+    });
+  }
+
+  // D（コード画面）: 定番のリズムから、コードに合いやすいものへ
   function shuffleDrums() {
-    const select = $('rhythm');
-    const values = Array.from(select.options).map((o) => o.value).filter((v) => v !== 'none' && v !== state.rhythm);
-    if (!values.length) return;
-    state.rhythm = values[Math.floor(Math.random() * values.length)];
-    select.value = state.rhythm;
-    renderTouchPicker('rhythm');
-  }
-
-  function newDrums() {
-    shuffleDrums();
-    updateHash();
-    saveSettings();
-  }
-
-  function toggleDrumLock() {
-    state.lockDrums = !state.lockDrums;
-    saveSettings();
-    renderDrumLock();
+    const values = Array.from($('rhythm').options).map((o) => o.value);
+    const id = R.pickClassic(drumHints(), Math.random, [state.rhythm].concat(
+      Object.keys(R.CLASSICS).filter((k) => !values.includes(k)),
+    ));
+    if (id) useClassic(id);
   }
 
   function newProgression() {
     state.locks = Array.from({ length: state.bars }, () => false);
-    state.chords = T.generate(options(), [], []);
+    state.chords = T.generate(options(beatColor()), [], []);
     render(true);
   }
 
@@ -144,8 +198,185 @@
 
   function rerollOne(i) {
     const locks = state.locks.map((_, j) => j !== i);
-    state.chords = T.generate(options({ startTonic: false, avoid: { [i]: state.chords[i] } }), state.chords, locks);
+    state.chords = T.generate(options(Object.assign({ startTonic: false, avoid: { [i]: state.chords[i] } }, beatColor())), state.chords, locks);
     render(false, i);
+  }
+
+  // ---- ドラム ----
+  function snapshot() {
+    return { rhythm: state.rhythm, beat: state.rhythm === 'box' && custom ? R.encode(custom) : null };
+  }
+
+  function pushBack() {
+    const s = snapshot();
+    const top = back[back.length - 1];
+    if (top && top.rhythm === s.rhythm && top.beat === s.beat) return;
+    back.push(s);
+    if (back.length > BACK_MAX) back.shift();
+  }
+
+  // fresh: 別のドラムに替えた（🎲・👍・定番・↶・保存から読む）。マスの編集やスイングは fresh ではない
+  function useCustom(p, fresh) {
+    pushBack();
+    custom = p;
+    state.beat = R.encode(p);
+    state.rhythm = 'box';
+    if (fresh !== false) fitPending = true;
+    beatChanged();
+  }
+
+  function useClassic(id) {
+    pushBack();
+    state.rhythm = id;
+    fitPending = true;
+    beatChanged();
+  }
+
+  function goBack() {
+    const s = back.pop();
+    if (!s) {
+      toast('↶');
+      return;
+    }
+    if (s.beat) {
+      custom = R.decode(s.beat);
+      state.beat = s.beat;
+    }
+    state.rhythm = s.beat || s.rhythm !== 'box' ? s.rhythm : 'none';
+    fitPending = true;
+    beatChanged();
+  }
+
+  function beatChanged() {
+    if (A.prepareBeat) A.prepareBeat(currentBeat(), state.kit);
+    renderBeat();
+    updateHash();
+    saveSettings();
+  }
+
+  function likedPatterns() {
+    return likes.map((e) => ({ likes: e.likes, pattern: R.decode(e.code) })).filter((e) => e.pattern);
+  }
+
+  // ドラムの 🎲: コードはそのまま、コードに合う新しいドラムを作る（👍 した親がいれば、その子孫も混ぜる）
+  function newBeat() {
+    useCustom(R.suggest({ genre: state.genre, hints: drumHints(), pool: likedPatterns(), random: Math.random }));
+  }
+
+  // 👍: 今のドラムを親として残し、その子へ進む
+  function likeBeat() {
+    const beat = currentBeat();
+    if (!beat || R.isEmpty(beat)) {
+      newBeat();
+      return;
+    }
+    likes = R.addLike(likes, beat).map(({ code, likes: n, at }) => ({ code, likes: n, at }));
+    saveJson(STORE_BEATS, likes);
+    const child = R.evolve(beat, { pool: likedPatterns(), genre: state.genre, hints: drumHints(), random: Math.random });
+    useCustom(child);
+    toast('👍 → 🧬');
+  }
+
+  function editCell(ch, i) {
+    const beat = currentBeat() || blankBeat();
+    useCustom(R.cycleCell(beat, ch, i), false);
+  }
+
+  function setSwing(value) {
+    const beat = currentBeat();
+    if (!beat || beat.steps !== 16) return;
+    if (state.rhythm === 'box' && custom) {
+      custom.swing = value;
+      state.beat = R.encode(custom);
+    } else {
+      useCustom(R.normalize(Object.assign(JSON.parse(JSON.stringify(beat)), { swing: value, classic: undefined })), false);
+    }
+    $('swingOut').textContent = `${value}%`;
+  }
+
+  function setKit(kit) {
+    state.kit = KITS.includes(kit) ? kit : 'synth';
+    saveSettings();
+    renderTouchPicker('kit');
+    const label = $('kit').options[KITS.indexOf(state.kit)].textContent;
+    if (state.kit === 'synth' || !A.loadKit) {
+      if (A.prepareBeat) A.prepareBeat(currentBeat(), state.kit);
+      toast(`🔊 ${label}`);
+      return;
+    }
+    toast('…');
+    A.loadKit(state.kit).then(() => toast(`🔊 ${label}`)).catch(() => {
+      toast('⚠');
+      state.kit = 'synth';
+      $('kit').value = 'synth';
+      renderTouchPicker('kit');
+      saveSettings();
+    });
+  }
+
+  function previewChannel(ch) {
+    if (A.previewDrum) A.previewDrum(ch, currentBeat(), state.kit);
+  }
+
+  function slug(text) {
+    return String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'beat';
+  }
+
+  function download(name, bytes, type) {
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportMidi() {
+    const beat = currentBeat();
+    if (!beat || R.isEmpty(beat)) {
+      toast('🥁 Off');
+      return;
+    }
+    download(`${slug(beat.name)}-${state.bpm}bpm.mid`, R.toMidi(beat, { bpm: state.bpm, bars: state.bars }), 'audio/midi');
+    toast('⬇ MIDI');
+  }
+
+  function copyFallback(text) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (_) {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
+
+  function copySteps() {
+    const beat = currentBeat();
+    if (!beat || R.isEmpty(beat)) {
+      toast('🥁 Off');
+      return;
+    }
+    const text = R.toText(beat, { bpm: state.bpm });
+    const done = () => toast('⧉ Copied');
+    const clip = typeof navigator !== 'undefined' && navigator.clipboard;
+    if (clip && clip.writeText) {
+      clip.writeText(text).then(done, () => (copyFallback(text) ? done() : toast('⚠')));
+    } else if (copyFallback(text)) {
+      done();
+    } else {
+      toast('⚠');
+    }
   }
 
   // ---- 履歴 ----
@@ -227,12 +458,13 @@
     picker.hidden = false;
   }
 
-  function renderDrumLock() {
-    const lock = $('lockDrums');
-    lock.setAttribute('aria-pressed', String(state.lockDrums));
-    lock.textContent = state.lockDrums ? '🔒' : '🔓';
-    lock.setAttribute('aria-label', state.lockDrums ? 'Unlock drums' : 'Lock drums');
-    lock.title = state.lockDrums ? 'Unlock drums' : 'Lock drums';
+  function renderTab() {
+    $('app').dataset.tab = state.tab;
+    [['tabChords', 'chords'], ['tabDrums', 'drums']].forEach(([id, tab]) => {
+      const button = $(id);
+      button.setAttribute('aria-selected', String(state.tab === tab));
+      button.tabIndex = state.tab === tab ? 0 : -1;
+    });
   }
 
   function renderControls() {
@@ -249,17 +481,19 @@
       state.rhythm = 'none';
       $('rhythm').value = 'none';
     }
+    $('genre').value = state.genre;
+    $('kit').value = state.kit;
     renderSeg('color', state.color);
     renderSeg('outside', state.outside);
     renderSeg('feel', state.feel);
     renderSeg('minorRef', state.minorRef);
     renderSeg('historyFilter', state.historyFilter);
-    renderDrumLock();
     $('bpm').value = state.bpm;
     $('bpmOut').textContent = state.bpm;
     $('startTonic').checked = state.startTonic;
     $('minorRef').closest('.field').hidden = state.mode !== 'minor';
-    ['key', 'style', 'rhythm'].forEach(renderTouchPicker);
+    ['key', 'style', 'genre', 'kit'].forEach(renderTouchPicker);
+    renderTab();
   }
 
   function renderBars(changedIndex) {
@@ -286,6 +520,83 @@
         </span>`;
       box.appendChild(card);
     });
+  }
+
+  function renderGrid() {
+    const beat = currentBeat() || blankBeat();
+    const box = $('grid');
+    box.dataset.steps = String(beat.steps);
+    box.dataset.bars = String(beat.bars);
+    box.classList.toggle('off', state.rhythm === 'none');
+    const per = beat.steps / 4;
+    let html = '';
+    for (let b = 0; b < beat.bars; b++) {
+      html += `<div class="grid-bar" style="--steps:${beat.steps}">`;
+      R.CHANNELS.forEach((c, n) => {
+        html += `<div class="row"><button type="button" class="ch" data-ch="${c.id}" title="${c.name} (${n + 1})" aria-label="Play ${c.name}">${c.label}</button>`;
+        for (let k = 0; k < beat.steps; k++) {
+          const i = b * beat.steps + k;
+          const v = beat.tracks[c.id][i];
+          const cls = `cell${k % per === 0 ? ' beat' : ''}${CELL_CLASS[v] ? ` ${CELL_CLASS[v]}` : ''}`;
+          html += `<button type="button" class="${cls}" data-ch="${c.id}" data-i="${i}" aria-label="${c.name} ${i + 1}: ${CELL_NAMES[v]}"></button>`;
+        }
+        html += '</div>';
+      });
+      html += '</div>';
+    }
+    box.innerHTML = html;
+  }
+
+  function renderPartners() {
+    const beat = currentBeat();
+    $('beatPartner').textContent = `🔒 🥁 ${beat ? beatLabel(beat) : 'Off'}`;
+    $('chordPartner').innerHTML = `🔒 🎹 ${names(state.chords).map((n, i) => `<span data-i="${i}">${n}</span>`).join(' ')}`;
+  }
+
+  function renderLikes() {
+    const box = $('likes');
+    box.innerHTML = '';
+    likes.forEach((e) => {
+      const p = R.decode(e.code);
+      if (!p) return;
+      const li = document.createElement('li');
+      li.innerHTML = `
+        <button type="button" class="load" title="Load">
+          <span class="h-key">👍${e.likes}</span>
+          <span class="h-names">${beatLabel(p)}</span>
+        </button>
+        <button type="button" class="star remove" aria-label="Remove ${p.name}" title="Remove">×</button>`;
+      li.querySelector('.load').addEventListener('click', () => useCustom(p));
+      li.querySelector('.remove').addEventListener('click', () => {
+        likes = likes.filter((x) => x !== e);
+        saveJson(STORE_BEATS, likes);
+        renderLikes();
+        renderBeatHead();
+      });
+      box.appendChild(li);
+    });
+  }
+
+  function renderBeatHead() {
+    const beat = currentBeat();
+    $('beatName').textContent = beat ? beat.name : '🥁 Off';
+    $('beatGenre').textContent = beat && R.GENRES[beat.genre] && R.GENRES[beat.genre].name !== beat.name ? R.GENRES[beat.genre].name : '';
+    const liked = beat && likes.find((e) => e.code === R.encode(beat));
+    $('beatLikes').textContent = liked ? `👍${liked.likes}` : '';
+    $('swingField').hidden = !beat || beat.steps !== 16;
+    $('swing').value = beat ? beat.swing : 50;
+    $('swingOut').textContent = `${beat ? beat.swing : 50}%`;
+  }
+
+  function renderBeat() {
+    const box = Array.from($('rhythm').options).find((o) => o.value === 'box');
+    if (box) box.textContent = custom ? custom.name : 'My beat';
+    $('rhythm').value = state.rhythm;
+    renderTouchPicker('rhythm');
+    renderBeatHead();
+    renderGrid();
+    renderPartners();
+    renderLikes();
   }
 
   function renderHistory() {
@@ -324,12 +635,13 @@
       style: e.style,
       rhythm: e.rhythm,
     });
+    if (e.rhythm === 'box' && e.beat) p.set('d', e.beat);
     return p.toString();
   }
 
   function updateHash() {
-    const { bpm, style, rhythm } = state;
-    window.history.replaceState(null, '', `#${hashFor({ ...currentEntry(), bpm, style, rhythm })}`);
+    const { bpm, style, rhythm, beat } = state;
+    window.history.replaceState(null, '', `#${hashFor({ ...currentEntry(), bpm, style, rhythm, beat })}`);
   }
 
   function optionOr(id, value, fallback) {
@@ -340,6 +652,7 @@
     rememberCurrent();
     renderControls();
     renderBars(all ? 'all' : changedIndex);
+    renderBeat();
     renderHistory();
     updateHash();
     saveSettings();
@@ -349,6 +662,7 @@
   function playState() {
     return {
       bpm: state.bpm, style: state.style, rhythm: state.rhythm, voicings: voicings(), bass: basses(),
+      beat: currentBeat(), kit: state.kit,
     };
   }
 
@@ -356,14 +670,28 @@
     document.querySelectorAll('.bar').forEach((el) => {
       el.classList.toggle('now', Number(el.dataset.i) === i);
     });
+    $('chordPartner').querySelectorAll('span').forEach((el) => {
+      el.classList.toggle('now', Number(el.dataset.i) === i);
+    });
+  }
+
+  function highlightStep(step) {
+    const grid = $('grid');
+    grid.querySelectorAll('.cell.now').forEach((el) => el.classList.remove('now'));
+    if (step >= 0 && state.tab === 'drums') {
+      grid.querySelectorAll(`.cell[data-i="${step}"]`).forEach((el) => el.classList.add('now'));
+    }
   }
 
   function togglePlay() {
     if (A.Player.playing) {
       A.Player.stop();
       highlight(-1);
+      highlightStep(-1);
     } else {
-      A.Player.start(playState, highlight);
+      if (state.kit !== 'synth' && A.loadKit) A.loadKit(state.kit).catch(() => {});
+      if (A.prepareBeat) A.prepareBeat(currentBeat(), state.kit);
+      A.Player.start(playState, highlight, highlightStep, () => ({ beat: currentBeat(), kit: state.kit }));
     }
     renderPlayback();
   }
@@ -414,10 +742,26 @@
     renderBars(null);
   }
 
+  function setTab(tab) {
+    if (!TABS.includes(tab) || tab === state.tab) return;
+    state.tab = tab;
+    // 隠れていたカードが表示し直されても、選び直したように見えるアニメーションを繰り返さない
+    document.querySelectorAll('#bars .bar.fresh').forEach((card) => card.classList.remove('fresh'));
+    renderTab();
+    saveSettings();
+  }
+
   function bind() {
     $('roll').addEventListener('click', roll);
+    $('beatRoll').addEventListener('click', newBeat);
+    $('beatLike').addEventListener('click', likeBeat);
+    $('beatBack').addEventListener('click', goBack);
     $('play').addEventListener('click', togglePlay);
-    $('lockDrums').addEventListener('click', toggleDrumLock);
+    $('exportMidi').addEventListener('click', exportMidi);
+    $('copySteps').addEventListener('click', copySteps);
+    $('beatPartner').addEventListener('click', () => setTab('drums'));
+    $('chordPartner').addEventListener('click', () => setTab('chords'));
+    bindSeg('tabs', setTab);
 
     bindPicker('key', (value) => {
       setKey(Number(value));
@@ -442,14 +786,40 @@
       updateHash();
       saveSettings();
     });
-    for (const id of ['style', 'rhythm']) {
-      bindPicker(id, (value) => {
-        state[id] = value;
-        renderTouchPicker(id);
-        updateHash();
-        saveSettings();
-      });
-    }
+    bindPicker('style', (value) => {
+      state.style = value;
+      fitPending = false;
+      renderTouchPicker('style');
+      updateHash();
+      saveSettings();
+    });
+    bindPicker('rhythm', (value) => {
+      if (value === 'box' && !custom) {
+        newBeat();
+        return;
+      }
+      if (value === 'box' || value === 'none') {
+        pushBack();
+        state.rhythm = value;
+        fitPending = value === 'box';
+        beatChanged();
+      } else {
+        useClassic(value);
+      }
+    });
+    bindPicker('genre', (value) => {
+      state.genre = value;
+      renderTouchPicker('genre');
+      saveSettings();
+      newBeat();
+    });
+    bindPicker('kit', setKit);
+    $('swing').addEventListener('input', (e) => setSwing(Number(e.target.value)));
+    $('swing').addEventListener('change', () => {
+      updateHash();
+      saveSettings();
+      renderBeatHead();
+    });
     bindSeg('color', (v) => { state.color = v; renderSeg('color', v); saveSettings(); });
     bindSeg('outside', (v) => { state.outside = v; renderSeg('outside', v); saveSettings(); });
     bindSeg('feel', (v) => { state.feel = v; renderSeg('feel', v); saveSettings(); });
@@ -464,6 +834,16 @@
       if (e.target.closest('.lock')) toggleLock(i);
       else if (e.target.closest('.reroll')) rerollOne(i);
       else if (e.target.closest('.chord')) A.preview(voicings()[i], basses()[i]);
+    });
+
+    $('grid').addEventListener('click', (e) => {
+      const cell = e.target.closest('.cell');
+      if (cell) {
+        editCell(cell.dataset.ch, Number(cell.dataset.i));
+        return;
+      }
+      const label = e.target.closest('.ch');
+      if (label) previewChannel(label.dataset.ch);
     });
 
     $('clearHistory').addEventListener('click', () => {
@@ -489,20 +869,33 @@
     document.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target.closest && e.target.closest('input, select, textarea, button, summary, a, [contenteditable]')) return;
+      const drums = state.tab === 'drums';
       if (e.code === 'Space') {
         e.preventDefault();
         togglePlay();
       } else if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') {
         e.preventDefault();
-        roll();
+        if (drums) newBeat();
+        else roll();
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        setTab(drums ? 'chords' : 'drums');
       } else if (e.key === 'c' || e.key === 'C') {
         e.preventDefault();
-        newChords();
+        roll();
       } else if (e.key === 'd' || e.key === 'D') {
         e.preventDefault();
-        newDrums();
-      } else if (/^[1-8]$/.test(e.key) && Number(e.key) <= state.bars) {
-        toggleLock(Number(e.key) - 1);
+        if (drums) newBeat();
+        else shuffleDrums();
+      } else if (drums && (e.key === 'l' || e.key === 'L')) {
+        e.preventDefault();
+        likeBeat();
+      } else if (drums && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault();
+        goBack();
+      } else if (/^[1-8]$/.test(e.key)) {
+        if (drums) previewChannel(R.IDS[Number(e.key) - 1]);
+        else if (Number(e.key) <= state.bars) toggleLock(Number(e.key) - 1);
       }
     });
 
@@ -521,15 +914,25 @@
     const k = Number(p.get('k'));
     const t = Number(p.get('t'));
     const style = optionOr('style', p.get('style'), state.style);
-    const rhythm = optionOr('rhythm', p.get('rhythm'), state.rhythm);
+    let rhythm = optionOr('rhythm', p.get('rhythm'), state.rhythm);
+    let beat = state.beat;
+    if (rhythm === 'box') {
+      const shared = R.decode(p.get('d'));
+      if (shared) beat = R.encode(shared);
+      else if (!custom) rhythm = state.rhythm === 'box' ? defaults.rhythm : state.rhythm;
+    }
     const bpm = t >= 50 && t <= 180 ? Math.round(t) : state.bpm;
     if (T.encodeChords(chords) === T.encodeChords(state.chords)
       && mode === state.mode && k === state.keyPc && bars === state.bars
-      && bpm === state.bpm && style === state.style && rhythm === state.rhythm) return false;
+      && bpm === state.bpm && style === state.style && rhythm === state.rhythm && beat === state.beat) return false;
     state.mode = mode;
     state.keyPc = Number.isInteger(k) ? T.mod(k, 12) : state.keyPc;
     state.bars = bars;
     Object.assign(state, { bpm, style, rhythm });
+    if (beat !== state.beat) {
+      state.beat = beat;
+      custom = R.decode(beat);
+    }
     state.chords = chords;
     state.locks = Array.from({ length: state.bars }, () => false);
     return true;
@@ -543,6 +946,7 @@
       state.keyPc = Math.floor(Math.random() * 12);
       state.chords = T.generate(options(), [], []);
     }
+    if (state.rhythm === 'box' && !custom) state.rhythm = defaults.rhythm;
     bind();
     render(true);
     renderPlayback();
