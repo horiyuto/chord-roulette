@@ -119,6 +119,23 @@ Patternarium（ランダムに作ったパターンを掛け合わせ、票の�
 - 👍 した親がいるときの 🎲 は、最大で半分くらいの確率でその子孫を出します。Auto のときは、今のコードに合うジャンルの親ほど選ばれやすくなります
 - **好みの覚え方**: ドラムは 👍 でそのジャンルに +1、👎 で −1（−5〜+5 の範囲）。点数に応じて、Auto のジャンルの選ばれやすさを最大で約12倍／約12分の1まで変えます。コードは「度数と響き（例: `IV.maj`）」と「次のコードへの動き（例: `IV>V`）」ごとに同じように点数をつけ、🎲・👍・👎 の候補選びに使います
 
+## Ableton Live に送る
+
+気に入ったループを、ボタン1つで Ableton Live の Session ビューに **シーン（横一列）として足せます**。今鳴っているコード（Keys）・ベース（Bass）・ドラム（Drums）が、試聴と同じ音（ボイシング・🎹 弾き方・パターン・スイング・アクセント・ロール）の MIDI クリップになり、テンポもそろいます。
+
+必要なもの: Ableton Live 12 に [AbletonMCP](https://github.com/ahujasid/ableton-mcp) の Remote Script を入れ、Control Surface で選んでおくこと（127.0.0.1:9877）、Python 3。
+
+1. 中継を起動する: `tools/live_bridge.cmd` をダブルクリック（または `python tools/live_bridge.py`）。ウィンドウは開いたままにします。止めるときは Ctrl+C
+2. ⚙ の一番下の **Ableton Live** をオンにすると、↶ の横に **→ Live** ボタンが出ます（S キーでも送れます）
+3. 🎲 で選んで、いいと思ったら **→ Live**。押すたびに一番下へシーンが1つ増えます
+
+- トラックは名前（`Keys`・`Bass`・`Drums` の MIDI トラック）で探して使い回し、無ければ作って音源を入れます（E-Piano Classic・Basic Mello Bass・808 Core Kit。🔈 Acoustic なら Rockhaven Kit）。ミュート中のパートは送りません
+- ドラムは GM のノート番号で送ります。808 Core Kit には Ride がないので、Ride（51）は Cymbal（49）のパッドに置き換えます
+- シーン名は「C F G Am · 90」のように進行とテンポ。テンポは送ったときに **セット全体のテンポ** を書き換えます（シーンごとのテンポは付きません）
+- 音源のないトラックや空の Drum Rack に送ったときは、「⚠ Live · Scene 9 · Drums: no instrument」のように知らせます。中継が動いていなければ「⚠ No bridge」、Live につながらなければ「⚠ No Live」
+- オンにした人のブラウザだけが、ボタンを押したときに 127.0.0.1 へ送ります。初回は Chrome・Edge が「ローカル ネットワークへのアクセス」を確認することがあるので、許可してください
+- 中継は 127.0.0.1 だけで待ち受け、公開サイト（https://horiyuto.github.io）と `http://localhost`／`http://127.0.0.1` のページからの要求だけを受け付けます。`index.html` を `file://` で直接開いたページからは送れないので、手元で試すときは `python -m http.server 8000` で開きます。ほかのページから使うときは `--allow-origin` で足します
+
 ## ローカルで使う
 
 `index.html` をブラウザで開くだけで動きます（ビルド不要。808／Acoustic の音も `file://` で読み込めます）。
@@ -127,6 +144,7 @@ Patternarium（ランダムに作ったパターンを掛け合わせ、票の�
 
 ```sh
 node --test
+python -m unittest discover -s tools
 ```
 
 ドラムのサンプル（`js/kits/*.js`）は `tools/build_kits.py` で配布元から取り込み、モノラル化・トリミング・音量をそろえて作っています（Python と numpy・soundfile が必要）。

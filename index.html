@@ -6,7 +6,7 @@
   <title>Chord Roulette</title>
   <meta name="description" content="Shuffle a chord progression and a beat. Press play.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%B2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="style.css?v=near">
+  <link rel="stylesheet" href="style.css?v=live">
 </head>
 <body>
   <main class="app" id="app" data-tab="chords">
@@ -92,6 +92,7 @@
 
     <footer class="more">
       <button type="button" id="back" class="tool" aria-label="Back" title="Back (Z)">↶</button>
+      <button type="button" id="sendLive" class="tool live" aria-label="Send to Ableton Live as a new scene" title="Send to Live (S)" hidden>→ Live</button>
       <details class="drawer" id="settings">
         <summary aria-label="Settings" title="Settings">⚙</summary>
         <div data-only="chords">
@@ -185,6 +186,9 @@
           </div>
           <p class="credit">Inspired by <a href="https://soniccharge.com/patternarium" target="_blank" rel="noopener">Patternarium</a> · Samples CC0: <a href="https://github.com/tidalcycles/sounds-tr808-fischer" target="_blank" rel="noopener">TR-808 (M. Fischer)</a>, <a href="https://github.com/sfzinstruments/virtuosity_drums" target="_blank" rel="noopener">Virtuosity Drums</a>, <a href="https://github.com/sgossner/VCSL" target="_blank" rel="noopener">VCSL</a></p>
         </div>
+        <div class="field">
+          <label class="check" title="Show a button that sends the loop to Ableton Live as a new scene (needs tools/live_bridge.py)"><input type="checkbox" id="liveOn"> Ableton Live</label>
+        </div>
       </details>
       <details class="drawer" id="saved">
         <summary aria-label="Saved" title="History and likes">☆</summary>
@@ -205,10 +209,11 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="js/theory.js?v=near"></script>
-  <script src="js/drumsynth.js?v=near"></script>
-  <script src="js/rhythm.js?v=near"></script>
-  <script src="js/audio.js?v=near"></script>
-  <script src="js/app.js?v=near"></script>
+  <script src="js/theory.js?v=live"></script>
+  <script src="js/drumsynth.js?v=live"></script>
+  <script src="js/rhythm.js?v=live"></script>
+  <script src="js/audio.js?v=live"></script>
+  <script src="js/live.js?v=live"></script>
+  <script src="js/app.js?v=live"></script>
 </body>
 </html>

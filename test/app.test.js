@@ -30,7 +30,7 @@ function element() {
   };
 }
 
-function openApp(hash, entries, { random = Math.random, theory = T, rhythm = R, settings, songs, beats, loadKit } = {}) {
+function openApp(hash, entries, { random = Math.random, theory = T, rhythm = R, settings, songs, beats, loadKit, fetch } = {}) {
   const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
   const nodes = new Map(Array.from(html.matchAll(/ id="([^"]+)"/g), (m) => [m[1], Object.assign(element(), { id: m[1] })]));
   for (const [, id, content] of html.matchAll(/<select id="([^"]+)"[^>]*>([\s\S]*?)<\/select>/g)) {
@@ -54,6 +54,7 @@ function openApp(hash, entries, { random = Math.random, theory = T, rhythm = R, 
   const window = Object.assign(element(), {
     ChordTheory: theory,
     RhythmBox: rhythm,
+    LiveLink: require('../js/live.js'),
     ChordAudio: {
       preview: (notes, bass) => previews.push({ notes, bass }),
       previewDrum: (ch, beat, kit) => drumPreviews.push({ ch, beat, kit }),
@@ -90,6 +91,7 @@ function openApp(hash, entries, { random = Math.random, theory = T, rhythm = R, 
   const navigator = { clipboard: { writeText: (text) => { clipboard.push(text); return Promise.resolve(); } } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../js/app.js'), 'utf8'), {
     document, window, location, URLSearchParams, setTimeout: () => 0, clearTimeout() {}, Blob, URL, navigator,
+    fetch: fetch || (() => Promise.reject(new TypeError('Failed to fetch'))),
     Math: Object.assign(Object.create(Math), { random }),
     localStorage: { getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v) },
   });
@@ -592,6 +594,73 @@ test('MIDI download and step-table copy use the current beat and tempo', async (
   assert.match(app.clipboard[0], /^Bossa · 88 BPM · 2 bars/);
   assert.match(app.clipboard[0], /RS 37 {2}x \. \. \. \. \. x/);
   assert.equal(app.node('toast').textContent, '⧉ Copied');
+});
+
+test('→ Live is opt-in and sends the notes that are playing as one scene', async () => {
+  const posts = [];
+  let reply = { ok: true, scene: 9, warnings: [] };
+  const fetch = (url, init) => {
+    posts.push({ url, init, body: JSON.parse(init.body) });
+    return Promise.resolve({ ok: true, json: () => Promise.resolve(reply) });
+  };
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2&style=quarter&rhythm=eight', [], { fetch });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.node('sendLive').hidden, true, 'no button and no request to 127.0.0.1 until it is turned on');
+  app.node('sendLive').click();
+  assert.equal(posts.length, 0);
+
+  app.node('liveOn').change({ target: { checked: true } });
+  assert.equal(app.node('sendLive').hidden, false);
+  assert.equal(app.settings().live, true);
+  app.node('sendLive').click();
+  await flush();
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, 'http://127.0.0.1:9878/scene');
+  assert.equal(posts[0].init.method, 'POST');
+  const { name, bpm, bars, parts } = posts[0].body;
+  assert.deepEqual({ name, bpm, bars }, { name: 'C F · 90', bpm: 90, bars: 2 });
+  assert.deepEqual(Object.keys(parts).sort(), ['bass', 'drums', 'keys']);
+
+  // 🎹 Quarter: 4分で和音（試聴と同じボイシング）、ベースは1拍目と3拍目。強さは小節でいちばん強い音を 100 にする
+  app.clickBar(0, '.chord');
+  app.clickBar(1, '.chord');
+  const [c, f] = app.previews;
+  assert.equal(parts.keys.clip, 'C F');
+  assert.deepEqual(parts.keys.notes.filter((n) => n.start === 0).map((n) => n.pitch), c.notes);
+  assert.deepEqual(parts.keys.notes.filter((n) => n.start === 5).map((n) => n.pitch), f.notes);
+  assert.deepEqual(Array.from(new Set(parts.keys.notes.map((n) => n.start))), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(parts.keys.notes.every((n) => n.vel === 100 && n.dur === 0.85));
+  assert.deepEqual(parts.bass.notes.map((n) => [n.pitch, n.start, n.vel]),
+    [[c.bass, 0, 100], [c.bass, 2, 94], [f.bass, 4, 100], [f.bass, 6, 94]]);
+
+  // 🥁 8 beat を2小節ぶん（GM: 36 キック・38 スネア・42 ハット）
+  const at = (pitch) => parts.drums.notes.filter((n) => n.pitch === pitch).map((n) => n.start);
+  assert.equal(parts.drums.clip, '8 beat');
+  assert.deepEqual(at(36), [0, 2, 4, 6]);
+  assert.deepEqual(at(38), [1, 3, 5, 7]);
+  assert.deepEqual(at(42), Array.from({ length: 16 }, (_, i) => i / 2));
+  assert.equal(app.node('toast').textContent, '✓ Live · Scene 9');
+
+  // ミュート中のパートは送らない。音が出ないトラックは成功の知らせで隠さない
+  reply = { ok: true, scene: 10, warnings: ['Drums: no instrument'] };
+  app.node('muteDrums').click();
+  app.node('sendLive').click();
+  await flush();
+  assert.deepEqual(Object.keys(posts[1].body.parts).sort(), ['bass', 'keys']);
+  assert.equal(app.node('toast').textContent, '⚠ Live · Scene 10 · Drums: no instrument');
+
+  // 中継が動いていない・Live につながらない
+  const down = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], { settings: { live: true } });
+  down.node('sendLive').click();
+  await flush();
+  assert.equal(down.node('toast').textContent, '⚠ No bridge');
+  const noLive = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], {
+    settings: { live: true },
+    fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve({ ok: false, code: 'live', error: 'not reachable' }) }),
+  });
+  noLive.node('sendLive').click();
+  await flush();
+  assert.equal(noLive.node('toast').textContent, '⚠ No Live');
 });
 
 test('choosing a sample kit loads it and falls back to the synth if loading fails', async () => {

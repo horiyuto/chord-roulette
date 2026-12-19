@@ -232,6 +232,24 @@ test('MIDI は10chのドラム譜で、テンポ・スイング・ロール・�
   });
 });
 
+test('Live へ送るドラムの音は、拍単位で MIDI 書き出しと同じ位置・強さ（スイング・ロール込み）', () => {
+  const p = R.normalize({
+    name: 'Test', genre: 'funk', steps: 16, bars: 1, swing: 60,
+    tracks: { bd: 'X.......x.......', ch: '.x..............', oh: '..............r.' },
+  });
+  const notes = R.toNotes(p, { bars: 2 });
+  assert.deepEqual(notes.filter((n) => n.start < 4).map((n) => [n.start, n.pitch, n.vel, n.dur]), [
+    [0, 36, 127, 0.125],
+    [0.3, 42, 96, 0.125],
+    [2, 36, 96, 0.125],
+    [3.5, 46, 96, 0.0625],
+    [3.625, 46, 77, 0.0625],
+  ]);
+  assert.equal(notes.length, 10);
+  const ticks = readMidi(R.toMidi(p, { bars: 2 })).notes;
+  assert.deepEqual(notes.map((n) => [Math.round(n.start * 480), n.pitch, n.vel]), ticks.map((n) => [n.tick, n.note, n.vel]));
+});
+
 test('ステップ表は空のパートを省き、小節線と凡例をつける', () => {
   const text = R.toText(R.classic('shuffle'), { bpm: 70 });
   const lines = text.split('\n');

@@ -5,6 +5,7 @@
   const T = window.ChordTheory;
   const R = window.RhythmBox;
   const A = window.ChordAudio;
+  const L = window.LiveLink;
   const BAR_COUNTS = [2, 4, 8];
   const TABS = ['chords', 'drums'];
   const PARTS = ['chords', 'drums'];
@@ -47,6 +48,7 @@
     genre: 'auto',
     kit: 'synth',
     beat: '',
+    live: false,
   };
 
   const validRhythm = (v) => v === 'box' || (typeof v === 'string' && Object.hasOwn(R.CLASSICS, v));
@@ -61,6 +63,7 @@
   const mutedIn = state.muted && typeof state.muted === 'object' ? state.muted : {};
   state.muted = { chords: mutedIn.chords === true, drums: mutedIn.drums === true };
   state.showGrid = state.showGrid === true;
+  state.live = state.live === true;
   // 以前の「🥁 Off」は、ドラムのミュートとして引き継ぐ
   if (state.rhythm === 'none') state.muted.drums = true;
   if (!validRhythm(state.rhythm)) state.rhythm = defaults.rhythm;
@@ -605,6 +608,38 @@
     }
   }
 
+  // ---- Ableton Live へ送る（⚙ でオンにした人だけ。公開サイトでも、押すまで 127.0.0.1 へは問い合わせない） ----
+  const LIVE_ERRORS = { bridge: '⚠ No bridge', live: '⚠ No Live' };
+  let sendingLive = false;
+
+  function sendToLive() {
+    if (!L || !state.live || sendingLive) return;
+    const payload = L.scene({
+      names: names(state.chords), bpm: state.bpm, style: state.style, voicings: voicings(), basses: basses(),
+      beat: currentBeat(), kit: state.kit, muted: state.muted, styleEvents: A.styleEvents, rhythm: R,
+    });
+    if (!Object.keys(payload.parts).length) {
+      toast('∅');
+      return;
+    }
+    sendingLive = true;
+    $('sendLive').disabled = true;
+    toast('→ Live …');
+    const done = () => {
+      sendingLive = false;
+      $('sendLive').disabled = false;
+    };
+    L.send(payload, fetch).then((r) => {
+      done();
+      // 音が出ないトラックがあるときは、成功の知らせで隠さずに長めに出す
+      const warn = Array.isArray(r.warnings) && r.warnings.length;
+      toast(warn ? `⚠ Live · Scene ${r.scene} · ${r.warnings.join(' · ')}` : `✓ Live · Scene ${r.scene}`, warn ? 5000 : 0);
+    }, (err) => {
+      done();
+      toast(LIVE_ERRORS[err && err.code] || `⚠ Live: ${err && err.message}`, 4000);
+    });
+  }
+
   // ---- 履歴 ----
   function currentEntry() {
     return { keyPc: state.keyPc, mode: state.mode, bars: state.bars, code: T.encodeChords(state.chords) };
@@ -709,6 +744,8 @@
     $('pattern').hidden = state.showGrid;
     $('grid').hidden = !state.showGrid;
     $('showGrid').setAttribute('aria-pressed', String(state.showGrid));
+    $('liveOn').checked = state.live;
+    $('sendLive').hidden = !state.live;
   }
 
   function renderControls() {
@@ -965,12 +1002,12 @@
   }
 
   let toastTimer = null;
-  function toast(message) {
+  function toast(message, ms) {
     const el = $('toast');
     el.textContent = message;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 1600);
+    toastTimer = setTimeout(() => el.classList.remove('show'), ms || 1600);
   }
 
   // ---- 操作 ----
@@ -1040,6 +1077,12 @@
     });
     $('exportMidi').addEventListener('click', exportMidi);
     $('copySteps').addEventListener('click', copySteps);
+    $('liveOn').addEventListener('change', (e) => {
+      state.live = e.target.checked;
+      renderView();
+      saveSettings();
+    });
+    $('sendLive').addEventListener('click', sendToLive);
     bindSeg('tabs', setTab);
 
     bindPicker('key', (value) => {
@@ -1134,7 +1177,7 @@
     const keys = {
       Enter: () => roll(), r: () => roll(), l: like, x: dislike, z: goBack,
       t: () => setTab(state.tab === 'drums' ? 'chords' : 'drums'),
-      c: () => roll('chords'), d: () => roll('drums'), m: () => toggleMute(state.tab),
+      c: () => roll('chords'), d: () => roll('drums'), m: () => toggleMute(state.tab), s: sendToLive,
     };
     document.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
