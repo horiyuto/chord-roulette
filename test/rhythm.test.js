@@ -77,7 +77,7 @@ test('👍 は今に近い子、👎 は別の系統へ跳ぶ。どちらも好�
     const parent = R.suggest({ genre: 'boombap', random: rng });
     const child = R.near(parent, { hints, random: rng });
     assert.equal(child.genre, 'boombap');
-    assert.ok(R.similarity(parent, child) < 0.995, 'a 👍 child is never the same beat');
+    assert.ok(R.changes(parent, child) >= Math.max(5, R.hitCount(parent) * 0.45), 'a 👍 child moves almost half of the hits');
     near += R.similarity(parent, child);
     const far = R.jump(parent, { hints, random: rng });
     assert.notEqual(far.genre, 'boombap');
@@ -86,12 +86,25 @@ test('👍 は今に近い子、👎 は別の系統へ跳ぶ。どちらも好�
   }
   assert.ok(near / 40 > jump / 40 + 0.25, `${near / 40} vs ${jump / 40}`);
   assert.ok(otherFamily >= 32, `${otherFamily}/40 jumps leave the hip-hop family`);
+  // キック・スネアの入れ替えは重く、ゴーストは軽く数える
+  const kick = R.decode(R.encode(hip));
+  const i = kick.tracks.bd.search(/[^.o]/);
+  kick.tracks.bd = kick.tracks.bd.slice(0, i) + '.' + kick.tracks.bd.slice(i + 1);
+  assert.equal(R.changes(hip, kick), 1.5);
 
-  // ジャンルを決めているときの 👎 は、そのジャンルのまま今と違う形へ
-  const parent = R.suggest({ genre: 'house', random: rng });
-  const far = R.jump(parent, { genre: 'house', random: rng });
-  valid(far, 'house');
-  assert.ok(R.similarity(parent, far) < R.similarity(parent, R.near(parent, { genre: 'house', random: rng })));
+  // ジャンルを決めているときの 👎 は、そのジャンルのまま 👍 より遠くへ（型の決まったジャンルでも）
+  ['house', 'reggaeton', 'disco'].forEach((genre) => {
+    let nearSum = 0;
+    let farSum = 0;
+    for (let n = 0; n < 10; n++) {
+      const parent = R.suggest({ genre, random: rng });
+      const far = R.jump(parent, { genre, random: rng });
+      valid(far, genre);
+      nearSum += R.similarity(parent, R.near(parent, { genre, random: rng }));
+      farSum += R.similarity(parent, far);
+    }
+    assert.ok(farSum < nearSum - 1, `${genre}: 👎 ${farSum / 10} vs 👍 ${nearSum / 10}`);
+  });
 
   const liked = R.withTaste(hints, { jazz: 5, trap: -5, constructor: 3 });
   assert.ok(liked.weights.jazz > hints.weights.jazz * 10);

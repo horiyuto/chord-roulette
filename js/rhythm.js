@@ -822,35 +822,98 @@
     return 0.8 * (total ? sum / total : 1) + 0.2 * (a.genre === b.genre ? 1 : 0);
   }
 
-  // 👍: 今を親にした子のうち、聞いて分かるくらいに違い、でも同じ感じのもの（近さ 0.8 前後）
+  // 鳴る・鳴らないが入れ替わった量（a のマス目にそろえて数える）。キック・スネア・クラップは重く、ゴーストは軽く数える
+  const MOVE_WEIGHT = { bd: 1.5, sd: 1.5, cp: 1.5, ch: 1, oh: 1, lt: 1, rs: 1, cy: 1 };
+  function changes(a, b) {
+    const other = regrid(b, a.steps, a.bars);
+    let n = 0;
+    IDS.forEach((ch) => {
+      const x = a.tracks[ch];
+      const y = other.tracks[ch];
+      for (let i = 0; i < x.length; i++) {
+        if ((x[i] === '.') !== (y[i] === '.')) n += MOVE_WEIGHT[ch] * (x[i] === 'o' || y[i] === 'o' ? 0.5 : 1);
+      }
+    });
+    return n;
+  }
+
+  // 👍: 今の感じを残した、はっきり違う子。同じジャンルのまま、鳴る位置の半分近く（最低5マス分）を変える。
+  // もう一方の親は、👍 したものか、同じジャンル・同じ系統のジャンルの新しいパターンから選ぶ
   function near(current, opts) {
     const o = opts || {};
     const rng = o.random || Math.random;
-    const genre = o.genre && GENRES[o.genre] ? o.genre : current.genre || 'pop';
+    const genre = o.genre && GENRES[o.genre] ? o.genre : GENRES[current.genre] ? current.genre : 'pop';
+    const g = GENRES[genre];
+    const base = current.steps === g.steps && current.bars === (g.bars || 1) ? current : regrid(current, g.steps, g.bars || 1);
+    const kin = GENRE_IDS.filter((id) => FAMILY[id] === FAMILY[genre]);
+    const key = encode(current);
+    const pool = (o.pool || []).filter((e) => e && e.pattern && encode(e.pattern) !== key);
+    const need = Math.max(5, hitCount(current) * 0.45);
     let best = null;
-    let bestGap = Infinity;
-    // 型の決まったジャンル（レゲトンなど）で鳴る位置が変わらないときは、強弱や音色の違う子を返す
-    let fallback = null;
-    let lowest = Infinity;
-    const consider = (child) => {
-      const s = similarity(current, child);
-      const gap = Math.abs(s - 0.8);
-      if (s < 0.95 && gap < bestGap) {
+    let bestValue = -Infinity;
+    // 足りないときに備えて、いちばん変わった子も残す
+    let most = null;
+    let mostChanged = -1;
+    for (let n = 0; n < 12; n++) {
+      const r = rng();
+      const partner = pool.length && r < 0.3
+        ? pickParent(pool, rng, null, o.hints)
+        : fresh(r < 0.65 ? genre : pickOne(kin, rng), o.hints, rng);
+      const child = mutate(cross(base, partner, rng), genre, rng, 0.06);
+      child.genre = genre;
+      const changed = changes(current, child);
+      if (changed > mostChanged) {
+        most = child;
+        mostChanged = changed;
+      }
+      if (changed < need) continue;
+      const v = score(child, genre, o.hints) - 1.5 * Math.abs(similarity(current, child) - 0.6) + (rng() - 0.5) * 0.1;
+      if (v > bestValue) {
         best = child;
-        bestGap = gap;
+        bestValue = v;
       }
-      if (s < lowest) {
-        fallback = child;
-        lowest = s;
-      }
-    };
-    for (let n = 0; n < 6; n++) consider(evolve(current, o));
-    for (let n = 0; n < 4 && !best; n++) {
-      const child = mutate(current, genre, rng, 0.12 + n * 0.06);
-      child.name = randomName(rng);
-      consider(child);
     }
-    return best || fallback;
+    if (best) return best;
+    // 足りないときは、いちばん変わった子をさらに少し崩す
+    for (let n = 0; n < 4 && mostChanged < need; n++) {
+      const more = mutate(most, genre, rng, 0.12 + n * 0.06);
+      more.name = most.name;
+      const changed = changes(current, more);
+      if (changed > mostChanged) {
+        most = more;
+        mostChanged = changed;
+      }
+    }
+    // それでも足りなければ（型の決まったジャンル）、型の中で鳴っても鳴らなくてもよいマスを入れ替える
+    return mostChanged < need ? nudge(most, genre, need, current, rng) : most;
+  }
+
+  // current と同じ鳴り方のマスのうち、型で出やすさが半々に近いところから、変化が need に届くまで入れ替える（1拍目のキックは残す）
+  function nudge(p, genre, need, current, rng) {
+    const out = clone(p);
+    const g = GENRES[genre] || GENRES.pop;
+    const tpl = template(genre, out.steps, out.bars);
+    const before = regrid(current, out.steps, out.bars);
+    const spots = [];
+    IDS.forEach((ch) => {
+      const t = out.tracks[ch];
+      for (let i = 0; i < t.length; i++) {
+        if (ch === 'bd' && i % out.steps === 0) continue;
+        if (ch === 'ch' && out.tracks.oh[i] !== '.') continue;
+        if ((t[i] === '.') !== (before.tracks[ch][i] === '.')) continue;
+        const q = tpl[ch][i];
+        spots.push([[ch, i], 0.05 + (t[i] === '.' ? q : 1 - q)]);
+      }
+    });
+    while (spots.length && changes(current, out) < need) {
+      const spot = weighted(spots, rng);
+      spots.splice(spots.findIndex((s) => s[0] === spot), 1);
+      const [ch, i] = spot;
+      const t = out.tracks[ch];
+      out.tracks[ch] = setCell(t, i, t[i] === '.' ? hitLevel(g, ch, Math.max(tpl[ch][i], 0.3), i, out.steps, rng) : '.');
+    }
+    delete out.classic;
+    return tidy(normalize(out), genre);
   }
 
   // 👎: 違う系統へ跳ぶ。ジャンルを決めていなければ別のまとまりのジャンルへ、決めていればその中で今と一番違う形へ
@@ -866,17 +929,23 @@
         return [id, w * (from && FAMILY[id] === FAMILY[from] ? 0.1 : 1)];
       }), rng);
     }
+    // ジャンルが今と同じ（⚙ で決めている）ときは、別の系統のジャンルの形を掛け合わせて大きく崩し、今からいちばん遠いものを選ぶ
+    const same = current && current.genre === genre;
+    const others = GENRE_IDS.filter((id) => FAMILY[id] !== FAMILY[genre]);
     let best = null;
     let bestValue = -Infinity;
-    for (let n = 0; n < 6; n++) {
-      const candidate = fresh(genre, o.hints, rng);
-      const v = score(candidate, genre, o.hints) - (current ? similarity(current, candidate) : 0) + (rng() - 0.5) * 0.1;
+    for (let n = 0; n < (same ? 16 : 8); n++) {
+      let candidate = fresh(genre, o.hints, rng);
+      if (same) candidate = mutate(cross(candidate, fresh(pickOne(others, rng), null, rng), rng), genre, rng, 0.12);
+      const v = score(candidate, genre, o.hints) - (same ? 4 : 2) * (current ? similarity(current, candidate) : 0) + (rng() - 0.5) * 0.1;
       if (v > bestValue) {
         best = candidate;
         bestValue = v;
       }
     }
-    return best;
+    // 型の決まったジャンルは作り直しても形が似るので、👍 の倍近く（鳴る位置の8割・最低8マス分）を入れ替える
+    const far = same ? Math.max(8, hitCount(current) * 0.8) : 0;
+    return same && changes(current, best) < far ? nudge(best, genre, far, current, rng) : best;
   }
 
   // 👍・👎 の積み重ね（ジャンルごとの点数 -5〜5）で、ジャンルの選ばれやすさを変える
@@ -900,7 +969,7 @@
     CHANNELS, IDS, CELLS, VELOCITY, CLASSICS, GENRES, GENRE_IDS,
     classic, normalize, events, stepBeat, hitCount, isEmpty, cycleCell, template,
     hintsFromChords, hintsFromBeat, genreFromHints, score, fresh, mutate, regrid, cross, breed, suggest, evolve, addLike,
-    similarity, near, jump, withTaste, FAMILY,
+    similarity, changes, near, jump, withTaste, FAMILY,
     encode, decode, toText, toMidi, pickClassic, randomName,
   };
 

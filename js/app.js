@@ -267,22 +267,28 @@
       (c) => tasteOf(c) + Math.random() * 0.6);
   }
 
-  // コードの 👍: 同じ流れのまま、固定していない小節を1つ（8小節なら2つ）だけ、響きの近いコードに替える
+  // コードの 👍: 残りの流れはそのまま、固定していない小節の4割ほど（4小節なら2つ、8小節なら3つ）を、響きの近いコードに替える。
+  // 少し前に出た進行へは戻らない
   function nearChords() {
     const free = freeBars();
     if (!free.length) return;
-    const n = Math.min(free.length, state.bars >= 8 ? 2 : 1);
+    const n = Math.max(1, Math.round(free.length * 0.4));
     const before = state.chords;
     const key = T.encodeChords(before);
+    const recent = back.slice(-6).map((s) => s.code);
     state.chords = bestOf(8, () => {
       const picked = shuffled(free).slice(0, n);
       const avoid = {};
       picked.forEach((i) => { avoid[i] = before[i]; });
       const locks = before.map((_, i) => !picked.includes(i));
       return { picked, chords: T.generate(options(Object.assign({ startTonic: false, avoid }, beatColor())), before, locks) };
-    }, (c) => (T.encodeChords(c.chords) === key ? -Infinity
-      : c.picked.reduce((s, i) => s + sharedTones(before[i], c.chords[i]), 0) / c.picked.length
-        + 0.5 * tasteOf(c.chords) + Math.random() * 0.5)).chords;
+    }, (c) => {
+      const code = T.encodeChords(c.chords);
+      if (code === key) return -Infinity;
+      return (recent.includes(code) ? -100 : 0)
+        + c.picked.reduce((s, i) => s + sharedTones(before[i], c.chords[i]), 0) / c.picked.length
+        + 0.5 * tasteOf(c.chords) + Math.random() * 0.5;
+    }).chords;
   }
 
   // コードの 👎: 固定していない小節をまとめて、今と離れた流れへ跳ぶ

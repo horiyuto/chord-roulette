@@ -416,14 +416,14 @@ test('🥁 👍 keeps the beat as a parent and moves to a close child; ↶ goes 
   assert.equal(R.encode(seen[0].pool[1].pattern), parent);
 });
 
-test('🎹 👍 keeps the flow and swaps one bar for a close chord; it stars the progression and is learned', () => {
+test('🎹 👍 keeps the rest of the flow and swaps about 40% of the free bars for close chords; it stars the progression and is learned', () => {
   const app = openApp('#m=major&k=0&c=IV.maj_V.maj_IIIm.m_VIm.m&t=90&b=4', [], { random: seeded(11) });
   app.target('chords');
   const before = app.names();
   const liked = app.entries()[0].code;
   app.node('like').click();
   const after = app.names();
-  assert.equal(after.filter((n, i) => n !== before[i]).length, 1, 'only one bar changes');
+  assert.equal(after.filter((n, i) => n !== before[i]).length, 2, '4 bars: two bars change');
   const entry = app.entries().find((h) => h.code === liked);
   assert.equal(entry.fav, true, '👍 stars the progression in ☆');
   const taste = app.store('chord-roulette:taste').chords;
@@ -434,11 +434,29 @@ test('🎹 👍 keeps the flow and swaps one bar for a close chord; it stars the
   app.node('back').click();
   assert.deepEqual(app.names(), before);
 
+  // 続けて 👍 しても、少し前に出た進行へは戻らない（響きの近い・好みのコードは、ひとつ前の進行にもなりやすい）
+  for (let s = 1; s <= 12; s++) {
+    const again = openApp('#m=minor&k=3&c=Im.m7_IVm.m9_bVI.M7_V.dom7&t=124&b=4', [], { random: seeded(s), settings: { target: 'chords' } });
+    const seen = [again.names().join(' ')];
+    for (let n = 0; n < 6; n++) {
+      again.node('like').click();
+      const now = again.names().join(' ');
+      assert.ok(!seen.slice(-7).includes(now), `seed ${s}: 👍 ${n + 1} went back to ${now}`);
+      seen.push(now);
+    }
+  }
+
   const eight = openApp('#m=major&k=0&c=I.maj_V.maj_VIm.m_IV.maj_I.maj_V.maj_IV.maj_V.maj&t=90&b=8', [], { random: seeded(5), settings: { target: 'chords' } });
   const was = eight.names();
   eight.node('like').click();
-  const changed = eight.names().filter((n, i) => n !== was[i]).length;
-  assert.ok(changed >= 1 && changed <= 2, `8 bars: ${changed} bars change`);
+  assert.equal(eight.names().filter((n, i) => n !== was[i]).length, 3, '8 bars: three bars change');
+
+  // 固定した小節は 👍 でも変わらない（4小節のうち3つ固定なら、残りの1つだけ）
+  const locked = openApp('#m=major&k=0&c=IV.maj_V.maj_IIIm.m_VIm.m&t=90&b=4', [], { random: seeded(4), settings: { target: 'chords' } });
+  [0, 1, 3].forEach((i) => locked.clickBar(i, '.lock'));
+  const kept = locked.names();
+  locked.node('like').click();
+  assert.deepEqual(locked.names().map((n, i) => n === kept[i]), [true, true, false, true]);
 });
 
 test('👎 jumps both parts to a different family; it is learned and ↶ undoes it in one step', () => {
