@@ -690,6 +690,16 @@ test('choosing a sample kit loads it and falls back to the synth if loading fail
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(broken.settings().kit, 'synth');
   assert.equal(broken.node('kit').value, 'synth');
+
+  // 保存しておいた 808 が ▶ のときに読み込めなければ、808 の表示のまま合成で鳴らさず、Synth に戻して知らせる
+  const offline = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], { settings: { kit: 'tr808' }, loadKit: () => Promise.reject(new Error('offline')) });
+  assert.equal(offline.node('kit').value, 'tr808');
+  offline.node('play').click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(offline.node('toast').textContent, '⚠');
+  assert.equal(offline.settings().kit, 'synth');
+  assert.equal(offline.node('kit').value, 'synth');
+  assert.equal(offline.window.ChordAudio.Player.getDrums().kit, 'synth');
 });
 
 test('songs saved by the old lyrics editor are left untouched', () => {

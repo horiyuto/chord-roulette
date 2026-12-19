@@ -536,13 +536,16 @@
       return;
     }
     toast('…');
-    A.loadKit(state.kit).then(() => toast(`🔈 ${label}`)).catch(() => {
-      toast('⚠');
-      state.kit = 'synth';
-      $('kit').value = 'synth';
-      renderTouchPicker('kit');
-      saveSettings();
-    });
+    A.loadKit(state.kit).then(() => toast(`🔈 ${label}`)).catch(kitUnavailable);
+  }
+
+  // サンプルキットを読み込めなかったら、選んだままにせず合成（Synth）に戻して知らせる
+  function kitUnavailable() {
+    toast('⚠');
+    state.kit = 'synth';
+    $('kit').value = 'synth';
+    renderTouchPicker('kit');
+    saveSettings();
   }
 
   function previewChannel(ch) {
@@ -986,7 +989,11 @@
       highlight(-1);
       highlightStep(-1);
     } else {
-      if (state.kit !== 'synth' && A.loadKit) A.loadKit(state.kit).catch(() => {});
+      if (state.kit !== 'synth' && A.loadKit) {
+        // 読み込み中は1小節目を待つ（Player が待つ）。読み込めなければ Synth に戻して知らせる
+        if (A.kitReady && !A.kitReady(state.kit)) toast('…');
+        A.loadKit(state.kit).catch(kitUnavailable);
+      }
       if (A.prepareBeat) A.prepareBeat(currentBeat(), state.kit);
       A.Player.setMute(state.muted);
       A.Player.start(playState, highlight, highlightStep, () => ({ beat: currentBeat(), kit: state.kit }));
@@ -1252,6 +1259,8 @@
       state.chords = T.generate(options(), [], []);
     }
     if (state.rhythm === 'box' && !custom) state.rhythm = defaults.rhythm;
+    // 前回選んだサンプルキット（808 など）のファイルを先に読んでおき、最初の ▶ からその音で鳴らす
+    if (state.kit !== 'synth' && A.preloadKit) A.preloadKit(state.kit).catch(() => {});
     A.Player.setMute(state.muted);
     bind();
     render('all');

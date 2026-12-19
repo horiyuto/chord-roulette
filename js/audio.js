@@ -4,6 +4,7 @@
 
   let ctx = null;
   let master = null;
+  let cleanOut = null;
 
   function ensureContext() {
     if (!ctx) {
@@ -14,7 +15,17 @@
       comp.ratio.value = 4;
       master = ctx.createGain();
       master.gain.value = 0.6;
-      master.connect(comp).connect(ctx.destination);
+      // 出口のガード: |音量| 0.9 までは素通しで、超えそうなときだけなめらかに抑える（クリップしないように）
+      const out = ctx.createGain();
+      out.gain.value = 0.5;
+      const guard = ctx.createWaveShaper();
+      guard.curve = softClipCurve();
+      out.connect(guard).connect(ctx.destination);
+      master.connect(comp).connect(out);
+      // 録音をそのまま鳴らすキット（808）の出口。全体のコンプは通さない（コンプは小さな音でも形を変える）
+      cleanOut = ctx.createGain();
+      cleanOut.gain.value = CLEAN_LEVEL;
+      cleanOut.connect(out);
     }
     if (ctx.state === 'suspended') ctx.resume();
     return ctx;
@@ -22,10 +33,10 @@
 
   const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
-  function newBus() {
+  function newBus(to) {
     const g = ctx.createGain();
     g.gain.value = 1;
-    g.connect(master);
+    g.connect(to || master);
     return g;
   }
 
@@ -199,9 +210,27 @@
   const DRUM_IDS = ['bd', 'sd', 'cp', 'ch', 'oh', 'lt', 'rs', 'cy'];
   const KIT_PAN = { bd: 0, sd: 0, cp: 0.05, ch: 0.22, oh: 0.22, lt: -0.2, rs: -0.1, cy: -0.25 };
   const KIT_SEND = { bd: 0.02, sd: 0.16, cp: 0.18, ch: 0.04, oh: 0.08, lt: 0.12, rs: 0.12, cy: 0.1 };
+  // 実機の録音を加工せずに鳴らすキット。コンプ・歪み・残響・パンを通さず（実機と同じモノラル）、
+  // 同じ音を続けて鳴らしたら前の音を止める（実機は1音ずつの回路なので重ならない）
+  const CLEAN_KITS = { tr808: true };
+  const CLEAN_LEVEL = 0.5;
+  const CHOKES = { ch: ['ch', 'oh'] };
+
+  // 入力 u（実際の音量の半分）→ 出力。|音量| 0.9 までは u * 2 のまま、そこから先は 1 に近づける
+  function softClipCurve() {
+    const curve = new Float32Array(4097);
+    for (let i = 0; i < curve.length; i++) {
+      const x = ((i / (curve.length - 1)) * 2 - 1) * 2;
+      const a = Math.abs(x);
+      curve[i] = a <= 0.9 ? x : Math.sign(x) * (0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1));
+    }
+    return curve;
+  }
   const synthCache = new Map();
   const kitBuffers = {};
   const kitLoading = {};
+  const kitScripts = {};
+  const kitFailed = {};
   let reverbBuffer = null;
 
   function synthBuffer(ch, patch) {
@@ -219,10 +248,14 @@
   }
 
   function voiceFor(ch, beat, kit) {
-    const samples = kit && kit !== 'synth' ? kitBuffers[kit] : null;
+    const sampleKit = kit && kit !== 'synth';
+    const samples = sampleKit ? kitBuffers[kit] : null;
     if (samples && samples[ch]) {
-      return { buffer: samples[ch], gain: samples.gain[ch] || 0.7, pan: KIT_PAN[ch] };
+      const clean = CLEAN_KITS[kit] === true;
+      return { buffer: samples[ch], gain: samples.gain[ch] || 0.7, pan: clean ? 0 : KIT_PAN[ch], clean };
     }
+    // 読み込み中のサンプルキットの代わりに合成の音は鳴らさない（読み込めなかったときだけ合成で鳴らす）
+    if (sampleKit && !kitFailed[kit]) return null;
     const patch = (beat && beat.sound && beat.sound[ch]) || global.DrumSynth.DEFAULT_KIT[ch];
     return { buffer: synthBuffer(ch, patch), gain: patch.level, pan: patch.pan };
   }
@@ -243,12 +276,11 @@
   }
 
   // サンプルキットを読み込む。index.html を直接開いたときも動くよう、<script> で読み込む
-  function loadKit(id) {
+  // （preloadKit は音を出す準備なしでファイルだけ先に読む。開いた直後に ▶ を押しても待たずに済むように）
+  function preloadKit(id) {
     if (!id || id === 'synth') return Promise.resolve(true);
-    if (kitBuffers[id]) return Promise.resolve(true);
-    if (kitLoading[id]) return kitLoading[id];
-    ensureContext();
-    const script = () => new Promise((resolve, reject) => {
+    if (kitScripts[id]) return kitScripts[id];
+    kitScripts[id] = new Promise((resolve, reject) => {
       if (global.DrumKits && global.DrumKits[id]) {
         resolve(global.DrumKits[id]);
         return;
@@ -259,7 +291,17 @@
       el.onerror = () => reject(new Error(id));
       global.document.head.appendChild(el);
     });
-    kitLoading[id] = script()
+    kitScripts[id].catch(() => { delete kitScripts[id]; });
+    return kitScripts[id];
+  }
+
+  function loadKit(id) {
+    if (!id || id === 'synth') return Promise.resolve(true);
+    if (kitBuffers[id]) return Promise.resolve(true);
+    if (kitLoading[id]) return kitLoading[id];
+    ensureContext();
+    delete kitFailed[id];
+    kitLoading[id] = preloadKit(id)
       .then((kit) => Promise.all(DRUM_IDS.map((ch) => new Promise((resolve, reject) => {
         ctx.decodeAudioData(base64Buffer(kit.wav[ch]), resolve, reject);
       }))).then((buffers) => {
@@ -270,9 +312,15 @@
       }))
       .catch((err) => {
         delete kitLoading[id];
+        kitFailed[id] = true;
         throw err;
       });
     return kitLoading[id];
+  }
+
+  // ▶ の直後に、まだ読み込み中のキットの代わりに合成の音が鳴らないよう、読み込みを待つ（失敗したら合成で鳴らす）
+  function kitReady(kit) {
+    return !kit || kit === 'synth' || Boolean(kitBuffers[kit]) || Boolean(kitFailed[kit]);
   }
 
   // 小さな部屋の残響（減衰するノイズをその場で作る）
@@ -324,16 +372,27 @@
     const ret = ctx.createGain();
     ret.gain.value = 0.55;
     send.connect(verb).connect(ret).connect(wetBus || bus);
-    return { input, send };
+    return { input, send, clean: null, voices: {} };
   }
 
   function playDrum(chain, ch, beat, kit, t, vel) {
     const v = voiceFor(ch, beat, kit);
+    if (!v) return null;
     const src = ctx.createBufferSource();
     src.buffer = v.buffer;
     const amp = ctx.createGain();
     amp.gain.value = vel * v.gain;
     src.connect(amp);
+    if (v.clean && chain.clean) {
+      amp.connect(chain.clean);
+      // 同じ音は前の音を止める（ロールの2打目も）。クローズドハットはオープンハットも止める（実機と同じ）
+      (CHOKES[ch] || [ch]).forEach((k) => {
+        if (chain.voices[k]) chain.voices[k].gain.setTargetAtTime(0, t, 0.004);
+      });
+      chain.voices[ch] = amp;
+      src.start(t);
+      return amp;
+    }
     let node = amp;
     if (ctx.createStereoPanner) {
       const pan = ctx.createStereoPanner();
@@ -389,7 +448,13 @@
       sendMute.gain.value = this.muted.drums ? 0 : 1;
       sendMute.connect(this.bus);
       this.parts.drumSend = sendMute;
+      this.cleanBus = newBus(cleanOut);
+      const cleanMute = ctx.createGain();
+      cleanMute.gain.value = this.muted.drums ? 0 : 1;
+      cleanMute.connect(this.cleanBus);
+      this.parts.drumsClean = cleanMute;
       this.chain = drumChain(this.parts.drums, sendMute);
+      this.chain.clean = cleanMute;
       this.bar = 0;
       this.next = ctx.currentTime + 0.08;
       this.queue = [];
@@ -398,7 +463,18 @@
       this.open = null;
       let latest = null;
       const drums = () => (getDrums ? getDrums() : latest) || {};
+      // 選んであるキットが読み込めるまで（読み込めなかったら合成で）、1小節目を始めない
+      let waiting = true;
       const tick = () => {
+        if (waiting) {
+          const kit = drums().kit;
+          if (!kitReady(kit)) {
+            if (!kitLoading[kit]) loadKit(kit).catch(() => {});
+            return;
+          }
+          waiting = false;
+          this.next = Math.max(this.next, ctx.currentTime + 0.08);
+        }
         while (this.next < ctx.currentTime + 0.25) {
           const s = getState();
           latest = s;
@@ -459,24 +535,26 @@
       DRUM_IDS.forEach((ch) => {
         const cell = beat.tracks[ch][i];
         if (!cell || cell === '.') return;
-        // クローズドハットはオープンハットを止める。オープン同士も重ねない
+        // クローズドハットはオープンハットを止める。オープン同士も重ねない（ロールの2打とも）
         if ((ch === 'ch' || ch === 'oh') && this.open) {
-          this.open.gain.setTargetAtTime(0, t, 0.012);
+          this.open.forEach((amp) => amp.gain.setTargetAtTime(0, t, 0.012));
           this.open = null;
         }
         const vel = LEVEL[cell] || 0.7;
-        const amp = playDrum(this.chain, ch, beat, kit, t, vel);
-        if (cell === 'r') playDrum(this.chain, ch, beat, kit, t + stepDur / 2, vel * 0.8);
-        if (ch === 'oh') this.open = amp;
+        const amps = [playDrum(this.chain, ch, beat, kit, t, vel)];
+        if (cell === 'r') amps.push(playDrum(this.chain, ch, beat, kit, t + stepDur / 2, vel * 0.8));
+        if (ch === 'oh') this.open = amps.filter(Boolean);
       });
     },
     stop() {
       if (this.timer) clearInterval(this.timer);
       if (this.raf) cancelAnimationFrame(this.raf);
       if (this.bus) closeBus(this.bus);
+      if (this.cleanBus) closeBus(this.cleanBus);
       this.timer = null;
       this.raf = null;
       this.bus = null;
+      this.cleanBus = null;
       this.parts = null;
       this.chain = null;
       this.playing = false;
@@ -485,9 +563,9 @@
       this.muted = Object.assign({}, muted);
       if (!this.parts) return;
       const t = ctx.currentTime;
-      PARTS.concat(['drumSend']).forEach((part) => {
+      PARTS.concat(['drumSend', 'drumsClean']).forEach((part) => {
         const gain = this.parts[part].gain;
-        const off = this.muted[part === 'drumSend' ? 'drums' : part];
+        const off = this.muted[part === 'drumSend' || part === 'drumsClean' ? 'drums' : part];
         gain.cancelScheduledValues(t);
         gain.setTargetAtTime(off ? 0 : 1, t, 0.015);
       });
@@ -505,9 +583,12 @@
   let drumPreview = null;
   function previewDrum(ch, beat, kit) {
     ensureContext();
-    if (!drumPreview) drumPreview = drumChain(newBus());
+    if (!drumPreview) {
+      drumPreview = drumChain(newBus());
+      drumPreview.clean = newBus(cleanOut);
+    }
     playDrum(drumPreview, ch, beat, kit, ctx.currentTime + 0.01, 0.85);
   }
 
-  global.ChordAudio = { Player, preview, previewDrum, prepareBeat, loadKit, styleEvents };
+  global.ChordAudio = { Player, preview, previewDrum, prepareBeat, preloadKit, loadKit, kitReady, styleEvents };
 })(window);
