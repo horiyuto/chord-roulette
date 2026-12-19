@@ -7,10 +7,8 @@
   const BAR_COUNTS = [2, 4, 8];
   const STORE_SETTINGS = 'chord-roulette:settings';
   const STORE_HISTORY = 'chord-roulette:history';
-  const STORE_SONGS = 'chord-roulette:songs';
-  const SECTION_NAMES = ['Verse', 'Pre-chorus', 'Chorus', 'Bridge'];
+  // 'chord-roulette:songs'（以前の歌詞エディタの曲）は読み書きせず、そのまま残す
   const HISTORY_MAX = 40;
-  const UNDO_MAX = 20;
 
   const $ = (id) => document.getElementById(id);
 
@@ -25,29 +23,19 @@
     outside: '0.2',
     feel: 'balanced',
     startTonic: false,
-    randomKey: true,
     lockDrums: false,
-    settingsVersion: 2,
     minorRef: 'tonic',
     historyFilter: 'all',
-    songId: 0,
   };
 
   const storedSettings = loadJson(STORE_SETTINGS, {});
   const state = Object.assign({}, defaults, storedSettings);
-  if ((storedSettings.settingsVersion || 1) < 2) state.randomKey = true;
   if (!Object.hasOwn(T.FEELS, state.feel)) state.feel = defaults.feel;
   state.chords = [];
   state.bars = BAR_COUNTS.includes(Number(state.bars)) ? Number(state.bars) : 4;
   state.locks = Array.from({ length: state.bars }, () => false);
-  const PARTS = ['chords', 'drums'];
-  let chordsLocked = false;
-  const muted = { chords: false, drums: false };
-  let undo = [];
   let saved = loadJson(STORE_HISTORY, []);
   if (!Array.isArray(saved)) saved = [];
-  let songs;
-  let playingSection = null;
 
   function loadJson(key, fallback) {
     try {
@@ -61,15 +49,14 @@
   function saveJson(key, value) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
-      return true;
     } catch (_) {
       /* プライベートモードなどでは保存しない */
-      return false;
     }
   }
 
   function saveSettings() {
-    const s = {};
+    // 以前の版の項目（songId など）も消さずに残す
+    const s = Object.assign({}, loadJson(STORE_SETTINGS, {}));
     Object.keys(defaults).forEach((k) => { s[k] = state[k]; });
     saveJson(STORE_SETTINGS, s);
   }
@@ -77,10 +64,6 @@
   // ---- 表示用の値 ----
   function names(chords) {
     return chords.map((c) => T.chordName(state.keyPc, state.mode, c));
-  }
-
-  function romans(chords) {
-    return chords.map((c) => T.romanName(c, state.mode, state.minorRef));
   }
 
   function voicings() {
@@ -103,55 +86,23 @@
     }, extra);
   }
 
-  // 小節ごとに、変わる前のコードを積んでおく（このページを開いている間だけ）
-  function resetUndo() {
-    undo = state.chords.map(() => []);
-  }
-
-  function snapshot() {
-    return { keyPc: state.keyPc, chords: state.chords };
-  }
-
-  function pushUndo(before) {
-    state.chords.forEach((c, i) => {
-      const chord = before.chords[i];
-      if (!chord || T.chordName(state.keyPc, state.mode, c) === T.chordName(before.keyPc, state.mode, chord)) return;
-      undo[i] = (undo[i] || []).concat([{ keyPc: before.keyPc, chord }]).slice(-UNDO_MAX);
-    });
-  }
-
-  function undoOne(i) {
-    if (!undo[i] || !undo[i].length) return;
-    const previous = undo[i].pop();
-    state.chords = state.chords.slice();
-    state.chords[i] = T.rebaseChord(previous.chord, previous.keyPc, state.keyPc, state.mode);
-    render(false, i);
-  }
-
-  // 大きな 🎲: 固定していないパートだけを変える
+  // 🎲: キーはそのまま、固定していない小節とドラムを変える
   function roll() {
-    if (chordsLocked && state.lockDrums) {
-      toast('All parts locked');
+    if (state.locks.every(Boolean) && state.lockDrums) {
+      toast('🔒');
       return;
     }
-    const before = snapshot();
-    if (!chordsLocked) {
-      randomizeKey();
-      state.chords = T.generate(options(), state.chords, state.locks);
-    }
+    if (!state.locks.every(Boolean)) state.chords = T.generate(options(), state.chords, state.locks);
     if (!state.lockDrums) shuffleDrums();
-    pushUndo(before);
     render(true);
   }
 
   function newChords() {
     if (state.locks.every(Boolean)) {
-      toast('All bars locked');
+      toast('🔒');
       return;
     }
-    const before = snapshot();
     state.chords = T.generate(options(), state.chords, state.locks);
-    pushUndo(before);
     render(true);
   }
 
@@ -169,38 +120,21 @@
     shuffleDrums();
     updateHash();
     saveSettings();
-    const option = Array.from($('rhythm').options).find((o) => o.value === state.rhythm);
-    if (option) toast(`🥁 ${option.textContent}`);
   }
 
-  function togglePartLock(part) {
-    if (part === 'drums') {
-      state.lockDrums = !state.lockDrums;
-      saveSettings();
-    } else {
-      chordsLocked = !chordsLocked;
-    }
-    renderParts();
-  }
-
-  function toggleMute(part) {
-    muted[part] = !muted[part];
-    if (A.Player.setMute) A.Player.setMute(muted);
-    renderParts();
+  function toggleDrumLock() {
+    state.lockDrums = !state.lockDrums;
+    saveSettings();
+    renderDrumLock();
   }
 
   function newProgression() {
     state.locks = Array.from({ length: state.bars }, () => false);
-    randomizeKey();
     state.chords = T.generate(options(), [], []);
-    resetUndo();
     render(true);
   }
 
-  function randomizeKey() {
-    if (state.randomKey) setKey(Math.floor(Math.random() * 12));
-  }
-
+  // 固定した小節はコード名と音を保ち、それ以外は同じ度数のまま移調する
   function setKey(keyPc) {
     state.chords = state.chords.map((chord, i) => state.locks[i]
       ? T.rebaseChord(chord, state.keyPc, keyPc, state.mode)
@@ -210,9 +144,7 @@
 
   function rerollOne(i) {
     const locks = state.locks.map((_, j) => j !== i);
-    const before = snapshot();
     state.chords = T.generate(options({ startTonic: false, avoid: { [i]: state.chords[i] } }), state.chords, locks);
-    pushUndo(before);
     render(false, i);
   }
 
@@ -247,7 +179,6 @@
     state.bars = chords.length;
     state.chords = chords;
     state.locks = Array.from({ length: state.bars }, () => false);
-    resetUndo();
     render(true);
   }
 
@@ -277,7 +208,7 @@
   function renderTouchPicker(id) {
     const select = $(id);
     const picker = $(`${id}Picker`);
-    if (!picker) return; // A cached page from before the touch controls still uses the native select.
+    if (!picker) return;
     const choices = picker.querySelector('.choices');
     const current = picker.querySelector('strong');
     Array.from(select.options).forEach((option, i) => {
@@ -294,6 +225,14 @@
       if (selected) current.textContent = option.textContent;
     });
     picker.hidden = false;
+  }
+
+  function renderDrumLock() {
+    const lock = $('lockDrums');
+    lock.setAttribute('aria-pressed', String(state.lockDrums));
+    lock.textContent = state.lockDrums ? '🔒' : '🔓';
+    lock.setAttribute('aria-label', state.lockDrums ? 'Unlock drums' : 'Lock drums');
+    lock.title = state.lockDrums ? 'Unlock drums' : 'Lock drums';
   }
 
   function renderControls() {
@@ -313,43 +252,20 @@
     renderSeg('color', state.color);
     renderSeg('outside', state.outside);
     renderSeg('feel', state.feel);
-    renderParts();
     renderSeg('minorRef', state.minorRef);
     renderSeg('historyFilter', state.historyFilter);
+    renderDrumLock();
     $('bpm').value = state.bpm;
     $('bpmOut').textContent = state.bpm;
     $('startTonic').checked = state.startTonic;
-    $('randomKey').checked = state.randomKey;
     $('minorRef').closest('.field').hidden = state.mode !== 'minor';
     ['key', 'style', 'rhythm'].forEach(renderTouchPicker);
-  }
-
-  const cap = (part) => part[0].toUpperCase() + part.slice(1);
-
-  // 古いページ（パートの欄がない HTML）では何もしない
-  function renderParts() {
-    PARTS.forEach((part) => {
-      const lock = $(`lock${cap(part)}`);
-      if (lock) {
-        const locked = part === 'drums' ? state.lockDrums : chordsLocked;
-        lock.setAttribute('aria-pressed', String(locked));
-        lock.textContent = locked ? '🔒' : '🔓';
-        lock.title = `${locked ? 'Unlock' : 'Lock'} ${part} (keep on shuffle)`;
-      }
-      const mute = $(`mute${cap(part)}`);
-      if (mute) {
-        mute.setAttribute('aria-pressed', String(muted[part]));
-        mute.textContent = muted[part] ? '🔇' : '🔊';
-        mute.title = `${muted[part] ? 'Unmute' : 'Mute'} ${part}`;
-      }
-    });
   }
 
   function renderBars(changedIndex) {
     const box = $('bars');
     box.dataset.count = String(state.chords.length);
     const ns = names(state.chords);
-    const rs = romans(state.chords);
     box.innerHTML = '';
     state.chords.forEach((c, i) => {
       const card = document.createElement('article');
@@ -358,45 +274,18 @@
       if (changedIndex === 'all' || changedIndex === i) card.classList.add('fresh');
       card.dataset.i = i;
       const n = i + 1;
-      const canUndo = !!(undo[i] && undo[i].length);
+      const tag = T.tagLabel(c, state.mode, state.minorRef);
       card.innerHTML = `
-        <div class="bar-head">
-          <span class="bar-no">${n}</span>
-          <span class="tools">
-            <button type="button" class="icon undo" title="Undo bar ${n}" aria-label="Undo bar ${n}"${canUndo ? '' : ' disabled'}>↶</button>
-            <button type="button" class="icon reroll" title="Reroll bar ${n}" aria-label="Reroll bar ${n}">🎲</button>
-            <button type="button" class="icon lock" aria-pressed="${state.locks[i]}" title="${state.locks[i] ? 'Unlock' : 'Lock'} bar (${n})" aria-label="Lock bar ${n}">${state.locks[i] ? '🔒' : '🔓'}</button>
-          </span>
-        </div>
-        <button type="button" class="chord" title="Preview chord">
+        <button type="button" class="chord" aria-label="Preview ${ns[i]}" title="${tag || 'Preview'}">
           <span class="name">${ns[i]}</span>
-          <span class="roman">${rs[i]}</span>
+          <span class="roman tag-${c.tag}">${T.romanName(c, state.mode, state.minorRef)}</span>
         </button>
-        <div class="tag tag-${c.tag}">${T.tagLabel(c, state.mode, state.minorRef)}</div>`;
+        <span class="tools">
+          <button type="button" class="icon reroll" title="Reroll bar ${n}" aria-label="Reroll bar ${n}">🎲</button>
+          <button type="button" class="icon lock" aria-pressed="${state.locks[i]}" title="${state.locks[i] ? 'Unlock' : 'Lock'} bar ${n} (${n})" aria-label="Lock bar ${n}">${state.locks[i] ? '🔒' : '🔓'}</button>
+        </span>`;
       box.appendChild(card);
     });
-  }
-
-  function renderDiatonic() {
-    const box = $('diatonic');
-    box.innerHTML = '';
-    T.diatonicChords(state.mode, state.color === 'triad' ? 'triad' : 'seventh').forEach((c) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'chip';
-      b.innerHTML = `<span class="name">${T.chordName(state.keyPc, state.mode, c)}</span><span class="roman">${T.romanName(c, state.mode, state.minorRef)}</span>`;
-      b.addEventListener('click', () => {
-        const v = T.voiceChord(T.rootPc(state.keyPc, c), T.QUALITIES[c.q].iv, null, true);
-        A.preview(v, T.bassNote(state.keyPc, c));
-      });
-      box.appendChild(b);
-    });
-  }
-
-  function formatDate(ms) {
-    const d = new Date(ms);
-    const p = (n) => String(n).padStart(2, '0');
-    return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
   function renderHistory() {
@@ -408,16 +297,13 @@
       const chords = T.decodeChords(h.mode, h.code);
       if (!chords) return;
       const li = document.createElement('li');
-      const nm = chords.map((c) => T.chordName(h.keyPc, h.mode, c)).join(' → ');
-      const rm = chords.map((c) => T.romanName(c, h.mode, state.minorRef)).join(' → ');
+      const nm = chords.map((c) => T.chordName(h.keyPc, h.mode, c)).join(' · ');
       li.innerHTML = `
-        <button type="button" class="star" aria-pressed="${!!h.fav}" aria-label="Favorite: ${nm}" title="${h.fav ? 'Remove from favorites' : 'Add to favorites'}">${h.fav ? '★' : '☆'}</button>
-        <button type="button" class="load" title="Load progression">
-          <span class="h-key">${h === current ? 'Now · ' : ''}${T.keyLabel(h.keyPc, h.mode)}</span>
+        <button type="button" class="star" aria-pressed="${!!h.fav}" aria-label="Favorite: ${nm}" title="${h.fav ? 'Unfavorite' : 'Favorite'}">${h.fav ? '★' : '☆'}</button>
+        <button type="button" class="load" title="Load">
+          <span class="h-key">${h === current ? '▸ ' : ''}${T.keyLabel(h.keyPc, h.mode)}</span>
           <span class="h-names">${nm}</span>
-          <span class="h-romans">${rm}</span>
-        </button>
-        <span class="h-date">${h.at ? formatDate(h.at) : ''}</span>`;
+        </button>`;
       li.querySelector('.star').addEventListener('click', () => {
         h.fav = !h.fav;
         saveJson(STORE_HISTORY, saved);
@@ -442,409 +328,19 @@
   }
 
   function updateHash() {
-    window.history.replaceState(null, '', `#${hashFor({ ...currentEntry(), ...backingSettings() })}`);
+    const { bpm, style, rhythm } = state;
+    window.history.replaceState(null, '', `#${hashFor({ ...currentEntry(), bpm, style, rhythm })}`);
   }
-
-  // ---- 歌詞とコード譜 ----
-  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-  const nextId = (list) => list.reduce((max, x) => Math.max(max, x.id), 0) + 1;
-  const openSong = () => songs.find((s) => s.id === state.songId) || null;
-  const sectionName = (sec, k) => sec.name || `Section ${k + 1}`;
-  const ask = (message) => typeof window.confirm !== 'function' || window.confirm(message);
-  const chordMark = /\[([^\[\]\r\n]+)\]/g;
 
   function optionOr(id, value, fallback) {
     return Array.from($(id).options).some((o) => o.value === value) ? value : fallback;
-  }
-
-  function chartFromLoop(chordNames, lyrics = []) {
-    return chordNames.map((name, i) => (i ? (i % 4 ? ' ' : '\n') : '')
-      + `[${name}]` + (typeof lyrics[i] === 'string' ? lyrics[i] : '')).join('');
-  }
-
-  function chartChords(sec) {
-    return Array.from(sec.chart.matchAll(chordMark), ([, label]) => T.parseChordName(sec.keyPc, sec.mode, label));
-  }
-
-  function builderEntry(sec, chords) {
-    if (!BAR_COUNTS.includes(chords.length) || !chords.every((c) => c && c.bassPc == null)) return null;
-    return { ...sec, code: T.encodeChords(chords), bars: chords.length };
-  }
-
-  function cleanSection(x) {
-    if (!x || typeof x !== 'object' || !Number.isInteger(x.id) || !Number.isInteger(x.keyPc)) return null;
-    if (x.mode !== 'major' && x.mode !== 'minor') return null;
-    const keyPc = T.mod(x.keyPc, 12);
-    let chart = x.chart;
-    if (typeof chart !== 'string') {
-      const chords = typeof x.code === 'string' && T.decodeChords(x.mode, x.code);
-      if (!chords || !BAR_COUNTS.includes(chords.length)) return null;
-      chart = chartFromLoop(chords.map((c) => T.chordName(keyPc, x.mode, c)), Array.isArray(x.lyrics) ? x.lyrics : []);
-    }
-    return {
-      id: x.id,
-      name: typeof x.name === 'string' ? x.name : '',
-      keyPc,
-      mode: x.mode,
-      chart,
-      bpm: Number(x.bpm) >= 50 && Number(x.bpm) <= 180 ? Math.round(Number(x.bpm)) : defaults.bpm,
-      style: optionOr('style', x.style, optionOr('style', state.style, defaults.style)),
-      rhythm: optionOr('rhythm', x.rhythm, optionOr('rhythm', state.rhythm, defaults.rhythm)),
-    };
-  }
-
-  function cleanSong(x) {
-    if (!x || typeof x !== 'object' || !Number.isInteger(x.id) || !Array.isArray(x.sections)) return null;
-    const ids = new Set();
-    return {
-      id: x.id,
-      title: typeof x.title === 'string' ? x.title : '',
-      at: Number(x.at) || 0,
-      sections: x.sections.map(cleanSection).filter((s) => s && !ids.has(s.id) && ids.add(s.id)),
-    };
-  }
-
-  function loadSongs() {
-    const list = loadJson(STORE_SONGS, []);
-    const ids = new Set();
-    return Array.isArray(list) ? list.map(cleanSong).filter((s) => s && !ids.has(s.id) && ids.add(s.id)) : [];
-  }
-
-  function saveSongs(song) {
-    if (song) song.at = Date.now();
-    const saved = saveJson(STORE_SONGS, songs);
-    if (!saved) toast("Couldn't save in this browser");
-    return saved;
-  }
-
-  function backingSettings() {
-    const { keyPc, mode, bpm, style, rhythm } = state;
-    return { keyPc, mode, bpm, style, rhythm };
-  }
-
-  function addSection(song, chart) {
-    const n = song.sections.length;
-    const sec = { id: nextId(song.sections), name: SECTION_NAMES[n] || `Section ${n + 1}`, ...backingSettings(), chart };
-    song.sections.push(sec);
-    return sec;
-  }
-
-  function sheetText(song) {
-    const base = String(location.href || '').split('#')[0];
-    const lines = [song.title || 'Untitled'];
-    song.sections.forEach((sec, k) => {
-      lines.push('', `${sectionName(sec, k)} (${T.keyLabel(sec.keyPc, sec.mode)}, ${sec.bpm} BPM)`, sec.chart);
-      const entry = builderEntry(sec, chartChords(sec));
-      if (entry) lines.push(`${base}#${hashFor(entry)}`);
-    });
-    return lines.join('\n');
-  }
-
-  function copySheet(song) {
-    const text = sheetText(song);
-    const clip = window.navigator && window.navigator.clipboard;
-    const showText = () => {
-      renderSongs(text);
-      const area = $('songs').querySelector('.sheet-text');
-      if (area && area.select) area.select();
-    };
-    if (!clip || typeof clip.writeText !== 'function') {
-      showText();
-      return;
-    }
-    Promise.resolve().then(() => clip.writeText(text)).then(() => toast('Chord sheet copied'), showText);
-  }
-
-  function songListHtml() {
-    const items = songs.slice().sort((a, b) => b.at - a.at).map((s) => {
-      const n = s.sections.length;
-      return `<li><button type="button" class="song-open" data-act="open" data-song="${s.id}">
-          <span class="song-name">${esc(s.title) || 'Untitled'}</span>
-          <span class="song-meta">${n} ${n === 1 ? 'section' : 'sections'}${s.at ? ` · ${formatDate(s.at)}` : ''}</span>
-        </button></li>`;
-    }).join('');
-    return `<button type="button" class="btn primary" data-act="new" title="Start a songwriting note">＋ New song</button>
-      ${items ? `<ol class="song-list">${items}</ol>` : ''}
-      ${items ? '' : '<p class="song-empty">Start with your lyrics, or add a loop from above.</p>'}
-      <p class="note">Saved in this browser only.</p>`;
-  }
-
-  function chartHtml(chart) {
-    if (!chart) return '<p class="chart-empty">Your chord sheet will appear here.</p>';
-    return chart.split('\n').map((line) => {
-      const parts = line.split(chordMark);
-      const cell = (label, lyric) => `<span class="chart-cell">${label
-        ? `<button type="button" class="sheet-chord" data-act="chord" data-label="${esc(label)}" title="Preview ${esc(label)}">${esc(label)}</button>`
-        : ''}<span class="chart-lyric">${esc(lyric)}</span></span>`;
-      let row = parts[0] ? cell('', parts[0]) : '';
-      for (let i = 1; i < parts.length; i += 2) row += cell(parts[i], parts[i + 1]);
-      return `<div class="chart-line">${row}</div>`;
-    }).join('');
-  }
-
-  function sectionHtml(sec, k, count, editing) {
-    const name = esc(sectionName(sec, k));
-    const tool = (act, symbol, title, off) => `<button type="button" class="icon" data-act="${act}" title="${title}" aria-label="${title}: ${name}"${off ? ' disabled' : ''}>${symbol}</button>`;
-    const common = T.diatonicChords(sec.mode, 'triad').map((c) => T.chordName(sec.keyPc, sec.mode, c));
-    const buttons = common.map((label) => `<button type="button" class="btn small" data-act="insert" data-label="${label}" aria-label="Insert ${label}">${label}</button>`).join('');
-    const active = playingSection === sec;
-    return `<section class="sheet" data-sec="${sec.id}">
-        <div class="sheet-head">
-          <input type="text" class="sec-name" data-field="name" value="${esc(sec.name)}" placeholder="Section ${k + 1}" aria-label="Section name" maxlength="40" autocomplete="off">
-          <span class="sec-key">${T.keyLabel(sec.keyPc, sec.mode)} · ${sec.bpm} BPM</span>
-          <span class="tools">${tool('load', active ? '■' : '▶', active ? 'Stop section' : 'Play section')}${tool('replace', '📥', 'Replace chords with current loop')}${tool('up', '↑', 'Move up', k === 0)}${tool('down', '↓', 'Move down', k === count - 1)}${tool('remove', '✕', 'Remove section')}</span>
-        </div>
-        <details class="chart-editor"${editing ? ' open' : ''}><summary>Edit lyrics &amp; chords</summary>
-          <textarea class="chart-source" data-field="chart" aria-label="Lyrics and chords: ${name}" rows="3" placeholder="[C]Lyrics [Am]go here">
-${esc(sec.chart)}</textarea>
-          <p class="note">Insert a chord at the cursor, or type it in brackets.</p>
-          <div class="chord-palette" role="group" aria-label="Insert a chord">${buttons}</div>
-        </details>
-      </section>`;
-  }
-
-  function scoreHtml(song) {
-    if (!song) {
-      return `<h3 class="score-title">Current loop</h3>
-        <div class="loop-score">${chartHtml(chartFromLoop(names(state.chords)))}</div>
-        <p class="note">Add this loop to a song to write lyrics.</p>`;
-    }
-    const sections = song.sections.map((sec, k) => `<section class="score-section" data-sec="${sec.id}">
-        <h4 class="score-name">${esc(sectionName(sec, k))}</h4>
-        <div class="chart-lines">${chartHtml(sec.chart)}</div>
-      </section>`).join('');
-    return `<h3 class="score-title">${esc(song.title) || 'Untitled'}</h3>
-      ${sections || '<p class="chart-empty">Add a section to start your chord sheet.</p>'}`;
-  }
-
-  function songHtml(song, text, editId = song.sections[0]?.id) {
-    const sections = song.sections.map((sec, k) => sectionHtml(sec, k, song.sections.length, editId === sec.id)).join('');
-    return `<div class="song-editor">
-      <div class="song-head">
-        <button type="button" class="icon" data-act="back" title="All songs" aria-label="All songs">←</button>
-        <input type="text" class="song-title" data-field="title" value="${esc(song.title)}" placeholder="Untitled" aria-label="Song title" maxlength="80" autocomplete="off">
-        <button type="button" class="icon" data-act="copy" title="Copy chord sheet" aria-label="Copy chord sheet">📋</button>
-        <button type="button" class="icon" data-act="deleteSong" title="Delete song" aria-label="Delete song">🗑</button>
-      </div>
-      ${text ? `<textarea class="sheet-text" readonly rows="8" aria-label="Chord sheet">${esc(text)}</textarea>` : ''}
-      ${sections}
-      <div class="song-actions"><button type="button" class="btn" data-act="blank">＋ Blank section</button>
-        <button type="button" class="btn" data-act="build">Find a backing loop</button></div>
-      </div>`;
-  }
-
-  function renderSongs(text, editId) {
-    const box = $('songs');
-    if (!box) return;
-    const song = openSong();
-    const view = song ? 'editor' : 'list';
-    if (box.dataset.view !== view) {
-      $('loopBuilder').open = !song;
-      box.dataset.view = view;
-    }
-    box.innerHTML = song ? songHtml(song, text, editId) : songListHtml();
-    $('score').innerHTML = scoreHtml(song);
-  }
-
-  function openSongView(id, editId) {
-    if (playingSection && id !== state.songId) togglePlay();
-    if (id !== state.songId) $('scorePane').scrollTop = 0;
-    state.songId = id;
-    saveSettings();
-    renderSongs(null, editId);
-  }
-
-  function showLoopBuilder() {
-    const builder = $('loopBuilder');
-    if (!builder) return;
-    builder.open = true;
-    if (builder.scrollIntoView) builder.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  function addLoopToSong(song) {
-    let target = song;
-    if (!target) {
-      target = { id: nextId(songs), title: '', at: 0, sections: [] };
-      songs.push(target);
-    }
-    const sec = addSection(target, chartFromLoop(names(state.chords)));
-    const stored = saveSongs(target);
-    openSongView(target.id, sec.id);
-    $('loopBuilder').open = false;
-    const workspace = $('songs');
-    if (workspace && workspace.scrollIntoView) workspace.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    if (stored) toast(`Added: ${sec.name}`);
-  }
-
-  function songAction(act, btn, song, sec) {
-    if (act === 'new') {
-      const fresh = { id: nextId(songs), title: '', at: 0, sections: [] };
-      songs.push(fresh);
-      const verse = addSection(fresh, '');
-      saveSongs(fresh);
-      openSongView(fresh.id, verse.id);
-    } else if (act === 'open') {
-      openSongView(Number(btn.dataset.song));
-    } else if (act === 'back') {
-      openSongView(0);
-    } else if (!song) {
-      /* 曲を開いていないときは、以下の操作はしない */
-    } else if (act === 'blank') {
-      const section = addSection(song, '');
-      saveSongs(song);
-      renderSongs(null, section.id);
-    } else if (act === 'build') {
-      showLoopBuilder();
-    } else if (act === 'copy') {
-      copySheet(song);
-    } else if (act === 'deleteSong') {
-      if (!ask(`Delete "${song.title || 'Untitled'}"?`)) return;
-      songs = songs.filter((s) => s !== song);
-      saveSongs();
-      openSongView(0);
-    } else if (sec) {
-      sectionAction(act, btn, song, sec);
-    }
-  }
-
-  function sectionAction(act, btn, song, sec) {
-    const k = song.sections.indexOf(sec);
-    if (act === 'insert') {
-      const area = btn.closest('[data-sec]').querySelector('.chart-source');
-      area.setRangeText(`[${btn.dataset.label}]`, area.selectionStart, area.selectionStart, 'end');
-      area.focus();
-      area.dispatchEvent(new Event('input', { bubbles: true }));
-      return;
-    }
-    if (act === 'load') {
-      if (playingSection === sec) return togglePlay();
-      const chords = chartChords(sec);
-      if (!chords.length) return toast('Add a chord in brackets to play this section');
-      if (!chords.every(Boolean)) return toast('This sheet contains a chord that cannot be played');
-      if (A.Player.playing) togglePlay();
-      const entry = builderEntry(sec, chords);
-      if (entry) {
-        state.bpm = sec.bpm;
-        state.rhythm = sec.rhythm;
-        state.style = sec.style;
-        loadEntry(entry);
-      }
-      const backing = entry ? null : {
-        bpm: sec.bpm, style: sec.style, rhythm: sec.rhythm,
-        voicings: T.voiceProgression(sec.keyPc, chords, true), bass: chords.map((c) => T.bassNote(sec.keyPc, c)),
-      };
-      playingSection = sec;
-      A.Player.start(entry ? playState : () => backing, (i) => {
-        if (entry) highlight(i);
-        if (playingSection) highlightSection(playingSection, i);
-      });
-      renderPlayback();
-      return;
-    }
-    if (act === 'replace') {
-      if (!ask(`Replace the chords in ${sectionName(sec, k)} with the current loop? Your lyrics will stay.`)) return;
-      if (playingSection === sec) togglePlay();
-      const labels = names(state.chords);
-      let i = 0;
-      sec.chart = sec.chart.replace(chordMark, () => i < labels.length ? `[${labels[i++]}]` : '');
-      if (i < labels.length) {
-        const rest = chartFromLoop(labels.slice(i));
-        sec.chart = i ? `${sec.chart}\n${rest}` : rest + sec.chart;
-      }
-      Object.assign(sec, backingSettings());
-    } else if (act === 'up' || act === 'down') {
-      const to = act === 'up' ? k - 1 : k + 1;
-      if (to < 0 || to >= song.sections.length) return;
-      song.sections.splice(k, 1);
-      song.sections.splice(to, 0, sec);
-    } else if (act === 'remove') {
-      if (!ask(`Remove ${sectionName(sec, k)}?`)) return;
-      if (playingSection === sec) togglePlay();
-      song.sections.splice(k, 1);
-    } else {
-      return;
-    }
-    saveSongs(song);
-    renderSongs();
-  }
-
-  function bindSongs() {
-    const box = $('songs');
-    if (!box) return;
-    const output = $('score');
-    output.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-act="chord"]');
-      if (!btn) return;
-      const holder = btn.closest('[data-sec]');
-      const source = holder ? openSong()?.sections.find((s) => s.id === Number(holder.dataset.sec)) : state;
-      if (!source) return;
-      const c = T.parseChordName(source.keyPc, source.mode, btn.dataset.label);
-      if (!c) return toast(`No preview for ${btn.dataset.label}`);
-      A.preview(T.voiceChord(T.rootPc(source.keyPc, c), T.QUALITIES[c.q].iv, null, true), T.bassNote(source.keyPc, c));
-    });
-    for (const [button, target] of [['viewScore', 'scorePane'], ['backToEditor', 'songsHeading']]) {
-      $(button).addEventListener('click', () => {
-        $(target).focus({ preventScroll: true });
-        $(target).scrollIntoView({ block: 'start' });
-      });
-    }
-    box.addEventListener('click', (e) => {
-      const btn = e.target.closest && e.target.closest('[data-act]');
-      if (!btn || btn.disabled) return;
-      const song = openSong();
-      const el = e.target.closest('[data-sec]');
-      const sec = song && el ? song.sections.find((s) => s.id === Number(el.dataset.sec)) : null;
-      songAction(btn.dataset.act, btn, song, sec);
-    });
-    // 入力中は描き直さず、そのまま保存する（フォーカスやカーソル位置を保つ）
-    box.addEventListener('input', (e) => {
-      const el = e.target;
-      const field = el && el.dataset && el.dataset.field;
-      const song = openSong();
-      if (!field || !song) return;
-      const value = String(el.value);
-      if (field === 'title') {
-        song.title = value;
-        output.querySelector('.score-title').textContent = value || 'Untitled';
-      } else {
-        const holder = el.closest('[data-sec]');
-        const sec = holder && song.sections.find((s) => s.id === Number(holder.dataset.sec));
-        if (!sec) return;
-        const score = output.querySelector(`.score-section[data-sec="${sec.id}"]`);
-        if (field === 'name') {
-          sec.name = value;
-          score.querySelector('.score-name').textContent = sectionName(sec, song.sections.indexOf(sec));
-        } else if (field === 'chart') {
-          if (playingSection === sec && String(sec.chart.match(chordMark)) !== String(value.match(chordMark))) togglePlay();
-          sec.chart = value;
-          score.querySelector('.chart-lines').innerHTML = chartHtml(value);
-        } else return;
-      }
-      saveSongs(song);
-    });
-    const builder = $('loopBuilder');
-    if (builder) {
-      builder.addEventListener('click', (e) => {
-        const btn = e.target.closest && e.target.closest('[data-act="addToSong"]');
-        if (btn) addLoopToSong(openSong());
-      });
-    }
-    // 別のタブで曲を編集したら読み直す
-    window.addEventListener('storage', (e) => {
-      if (e.key !== STORE_SONGS) return;
-      if (playingSection) togglePlay();
-      songs = loadSongs();
-      renderSongs();
-    });
   }
 
   function render(all, changedIndex) {
     rememberCurrent();
     renderControls();
     renderBars(all ? 'all' : changedIndex);
-    renderDiatonic();
     renderHistory();
-    if ($('songs').dataset.view === 'list') $('score').innerHTML = scoreHtml(null);
     updateHash();
     saveSettings();
   }
@@ -860,20 +356,11 @@ ${esc(sec.chart)}</textarea>
     document.querySelectorAll('.bar').forEach((el) => {
       el.classList.toggle('now', Number(el.dataset.i) === i);
     });
-    document.querySelectorAll('.loop-score .sheet-chord').forEach((el, bar) => el.classList.toggle('now', bar === i));
-  }
-
-  function highlightSection(sec, bar) {
-    document.querySelectorAll(`[data-sec="${sec.id}"] .sheet-chord`).forEach((el, i) => {
-      el.classList.toggle('now', i === bar);
-    });
   }
 
   function togglePlay() {
     if (A.Player.playing) {
       A.Player.stop();
-      if (playingSection) highlightSection(playingSection, -1);
-      playingSection = null;
       highlight(-1);
     } else {
       A.Player.start(playState, highlight);
@@ -888,12 +375,6 @@ ${esc(sec.chart)}</textarea>
     play.setAttribute('aria-label', action);
     play.title = `${action} (Space)`;
     play.classList.toggle('playing', A.Player.playing);
-    document.querySelectorAll('#songs [data-act="load"]').forEach((btn) => {
-      const active = playingSection && Number(btn.closest('[data-sec]').dataset.sec) === playingSection.id;
-      btn.textContent = active ? '■' : '▶';
-      btn.title = active ? 'Stop section' : 'Play section';
-      btn.setAttribute('aria-label', `${btn.title}: ${btn.closest('[data-sec]').querySelector('.sec-name').value}`);
-    });
   }
 
   let toastTimer = null;
@@ -902,7 +383,7 @@ ${esc(sec.chart)}</textarea>
     el.textContent = message;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 1600);
   }
 
   // ---- 操作 ----
@@ -936,26 +417,16 @@ ${esc(sec.chart)}</textarea>
   function bind() {
     $('roll').addEventListener('click', roll);
     $('play').addEventListener('click', togglePlay);
-    if ($('newChords')) $('newChords').addEventListener('click', newChords);
-    if ($('newDrums')) $('newDrums').addEventListener('click', newDrums);
-    PARTS.forEach((part) => {
-      const lock = $(`lock${cap(part)}`);
-      const mute = $(`mute${cap(part)}`);
-      if (lock) lock.addEventListener('click', () => togglePartLock(part));
-      if (mute) mute.addEventListener('click', () => toggleMute(part));
-    });
+    $('lockDrums').addEventListener('click', toggleDrumLock);
 
     bindPicker('key', (value) => {
-      const before = snapshot();
       setKey(Number(value));
-      pushUndo(before);
       render(false, null);
     });
     bindSeg('mode', (v) => {
       if (v === state.mode) return;
       state.mode = v;
       newProgression();
-      toast(`New loop: ${T.keyLabel(state.keyPc, state.mode)}`);
     });
     bindSeg('barCount', (v) => {
       const bars = Number(v);
@@ -979,22 +450,18 @@ ${esc(sec.chart)}</textarea>
         saveSettings();
       });
     }
-    bindSeg('color', (v) => { state.color = v; renderSeg('color', v); renderDiatonic(); saveSettings(); });
+    bindSeg('color', (v) => { state.color = v; renderSeg('color', v); saveSettings(); });
     bindSeg('outside', (v) => { state.outside = v; renderSeg('outside', v); saveSettings(); });
     bindSeg('feel', (v) => { state.feel = v; renderSeg('feel', v); saveSettings(); });
     bindSeg('minorRef', (v) => { state.minorRef = v; render(false, null); });
     bindSeg('historyFilter', (v) => { state.historyFilter = v; renderSeg('historyFilter', v); renderHistory(); saveSettings(); });
-
-    ['startTonic', 'randomKey'].forEach((id) => {
-      $(id).addEventListener('change', (e) => { state[id] = e.target.checked; saveSettings(); });
-    });
+    $('startTonic').addEventListener('change', (e) => { state.startTonic = e.target.checked; saveSettings(); });
 
     $('bars').addEventListener('click', (e) => {
       const card = e.target.closest('.bar');
       if (!card) return;
       const i = Number(card.dataset.i);
       if (e.target.closest('.lock')) toggleLock(i);
-      else if (e.target.closest('.undo')) undoOne(i);
       else if (e.target.closest('.reroll')) rerollOne(i);
       else if (e.target.closest('.chord')) A.preview(voicings()[i], basses()[i]);
     });
@@ -1004,7 +471,6 @@ ${esc(sec.chart)}</textarea>
       saveJson(STORE_HISTORY, saved);
       renderHistory();
     });
-    bindSongs();
 
     // マウス・タッチで押したボタンからフォーカスを外し、ショートカットが効くようにする。
     // 選択欄は click で外すと開いたばかりのピッカーが閉じるため、マウスで選び終えた change のときだけ外す。
@@ -1041,10 +507,7 @@ ${esc(sec.chart)}</textarea>
     });
 
     window.addEventListener('hashchange', () => {
-      if (readHash()) {
-        resetUndo();
-        render(true);
-      }
+      if (readHash()) render(true);
     });
   }
 
@@ -1073,17 +536,16 @@ ${esc(sec.chart)}</textarea>
   }
 
   function init() {
-    songs = loadSongs();
     if (!['major', 'minor'].includes(state.mode)) state.mode = 'major';
     state.keyPc = T.mod(Number(state.keyPc) || 0, 12);
     if (!readHash()) {
-      randomizeKey();
+      // 共有URLなしで開いたときだけキーをランダムにし、その後は選んだキーの中で提案する
+      state.keyPc = Math.floor(Math.random() * 12);
       state.chords = T.generate(options(), [], []);
     }
-    resetUndo();
     bind();
     render(true);
-    renderSongs();
+    renderPlayback();
   }
 
   init();
