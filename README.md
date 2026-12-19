@@ -126,14 +126,14 @@ Patternarium（ランダムに作ったパターンを掛け合わせ、票の�
 必要なもの: Ableton Live 12 に [AbletonMCP](https://github.com/ahujasid/ableton-mcp) の Remote Script を入れ、Control Surface で選んでおくこと（127.0.0.1:9877）、Python 3。
 
 1. 中継を起動する: `tools/live_bridge.cmd` をダブルクリック（または `python tools/live_bridge.py`）。ウィンドウは開いたままにします。止めるときは Ctrl+C
-2. ⚙ の一番下の **Ableton Live** をオンにすると、↶ の横に Live のボタン（左に縦線・右に横線のアイコン）が出ます（S キーでも送れます）
+2. ↶ の横に Live のボタン（左に縦線・右に横線のアイコン）があります（S キーでも送れます）。使わないときは ⚙ の一番下の **Ableton Live** をオフにすると隠れます
 3. 🎲 で選んで、いいと思ったらこのボタンを押します。押すたびに一番下へシーンが1つ増えます
 
 - トラックは名前（`Keys`・`Bass`・`Drums` の MIDI トラック）で探して使い回し、無ければ作って音源を入れます（E-Piano Classic・Basic Mello Bass・808 Core Kit。🔈 Acoustic なら Rockhaven Kit）。ミュート中のパートは送りません
 - ドラムは GM のノート番号で送ります。808 Core Kit には Ride がないので、Ride（51）は Cymbal（49）のパッドに置き換えます
 - シーン名は「C F G Am · 90」のように進行とテンポ。テンポは送ったときに **セット全体のテンポ** を書き換えます（シーンごとのテンポは付きません）
 - 音源のないトラックや空の Drum Rack に送ったときは、「⚠ Live · Scene 9 · Drums: no instrument」のように知らせます。中継が動いていなければ「⚠ No bridge」、Live につながらなければ「⚠ No Live」
-- オンにした人のブラウザだけが、ボタンを押したときに 127.0.0.1 へ送ります。初回は Chrome・Edge が「ローカル ネットワークへのアクセス」を確認することがあるので、許可してください
+- ページを開いただけでは 127.0.0.1 へは問い合わせず、ボタン（または S キー）を押したときだけ送ります。初回は Chrome・Edge が「ローカル ネットワークへのアクセス」を確認することがあるので、許可してください
 - 中継は 127.0.0.1 だけで待ち受け、公開サイト（https://horiyuto.github.io）と `http://localhost`／`http://127.0.0.1` のページからの要求だけを受け付けます。`index.html` を `file://` で直接開いたページからは送れないので、手元で試すときは `python -m http.server 8000` で開きます。ほかのページから使うときは `--allow-origin` で足します
 
 ## ローカルで使う

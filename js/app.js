@@ -48,7 +48,9 @@
     genre: 'auto',
     kit: 'synth',
     beat: '',
-    live: false,
+    // ⚙ の Ableton Live は標準でオン。⚙ でオフにしたときだけ true を覚える
+    // （以前の版が設定を触らなくても保存していた live: false は、オフにした印にしない）
+    liveOff: false,
   };
 
   const validRhythm = (v) => v === 'box' || (typeof v === 'string' && Object.hasOwn(R.CLASSICS, v));
@@ -63,7 +65,7 @@
   const mutedIn = state.muted && typeof state.muted === 'object' ? state.muted : {};
   state.muted = { chords: mutedIn.chords === true, drums: mutedIn.drums === true };
   state.showGrid = state.showGrid === true;
-  state.live = state.live === true;
+  state.liveOff = state.liveOff === true;
   // 以前の「🥁 Off」は、ドラムのミュートとして引き継ぐ
   if (state.rhythm === 'none') state.muted.drums = true;
   if (!validRhythm(state.rhythm)) state.rhythm = defaults.rhythm;
@@ -608,12 +610,12 @@
     }
   }
 
-  // ---- Ableton Live へ送る（⚙ でオンにした人だけ。公開サイトでも、押すまで 127.0.0.1 へは問い合わせない） ----
+  // ---- Ableton Live へ送る（標準でオン。⚙ でオフにできる。押すか S を押すまで 127.0.0.1 へは問い合わせない） ----
   const LIVE_ERRORS = { bridge: '⚠ No bridge', live: '⚠ No Live' };
   let sendingLive = false;
 
   function sendToLive() {
-    if (!L || !state.live || sendingLive) return;
+    if (!L || state.liveOff || sendingLive) return;
     const payload = L.scene({
       names: names(state.chords), bpm: state.bpm, style: state.style, voicings: voicings(), basses: basses(),
       beat: currentBeat(), kit: state.kit, muted: state.muted, styleEvents: A.styleEvents, rhythm: R,
@@ -744,8 +746,8 @@
     $('pattern').hidden = state.showGrid;
     $('grid').hidden = !state.showGrid;
     $('showGrid').setAttribute('aria-pressed', String(state.showGrid));
-    $('liveOn').checked = state.live;
-    $('sendLive').hidden = !state.live;
+    $('liveOn').checked = !state.liveOff;
+    $('sendLive').hidden = state.liveOff;
   }
 
   function renderControls() {
@@ -1078,7 +1080,7 @@
     $('exportMidi').addEventListener('click', exportMidi);
     $('copySteps').addEventListener('click', copySteps);
     $('liveOn').addEventListener('change', (e) => {
-      state.live = e.target.checked;
+      state.liveOff = !e.target.checked;
       renderView();
       saveSettings();
     });

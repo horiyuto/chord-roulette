@@ -38,18 +38,8 @@ body {
   gap: clamp(16px, 3vh, 32px);
 }
 
-.logo {
-  margin: 0;
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: var(--muted);
-  text-align: center;
-}
-
 /* ---- タブ ---- */
-.tabs { display: flex; justify-content: center; gap: 6px; margin-top: calc(-1 * clamp(8px, 2vh, 20px)); }
+.tabs { display: flex; justify-content: center; gap: 6px; }
 
 .tabs button {
   background: none;
