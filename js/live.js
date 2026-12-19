@@ -18,7 +18,7 @@
     });
   }
 
-  // s: { names, bpm, style, voicings, basses, beat, kit, muted, styleEvents, rhythm }
+  // s: { names, bpm, style, voicings, basses, beat, keyboard, kit, muted, styleEvents, rhythm }
   // 試聴と同じ音（ボイシング・弾き方・ドラムのパターン・スイング・アクセント・ロール）を、小節数ぶんのクリップにする。ミュート中のパートは送らない
   function scene(s) {
     const bars = s.voicings.length;
@@ -42,7 +42,7 @@
       if (bass.length) parts.bass = { clip: title, notes: bass };
     }
     if (!muted.drums && drums.length) parts.drums = { clip: beat.name, notes: drums };
-    return { name: `${title} · ${s.bpm}`, bpm: s.bpm, bars, kit: s.kit, parts };
+    return { name: `${title} · ${s.bpm}`, bpm: s.bpm, bars, keyboard: s.keyboard, kit: s.kit, parts };
   }
 
   // 成功すれば中継の返事（scene: 何番目のシーンか など）。失敗は code 付きのエラー:

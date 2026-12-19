@@ -33,6 +33,7 @@
     mode: 'major',
     bpm: 90,
     style: 'whole',
+    keyboard: 'rhodes',
     bars: 4,
     rhythm: 'eight',
     color: 'mix',
@@ -61,6 +62,7 @@
   if (!TABS.includes(state.tab)) state.tab = defaults.tab;
   if (!TARGETS.includes(state.target)) state.target = defaults.target;
   if (!KITS.includes(state.kit)) state.kit = defaults.kit;
+  state.keyboard = optionOr('keyboard', state.keyboard, defaults.keyboard);
   if (state.genre !== 'auto' && !Object.hasOwn(R.GENRES, state.genre)) state.genre = defaults.genre;
   const mutedIn = state.muted && typeof state.muted === 'object' ? state.muted : {};
   state.muted = { chords: mutedIn.chords === true, drums: mutedIn.drums === true };
@@ -506,6 +508,46 @@
     toast('↶');
   }
 
+  // 鍵盤を切り替えてもループは止めず、実録ピアノの準備ができるまでは直前の音で弾く。
+  let readyKeyboard = state.keyboard === 'piano' ? defaults.keyboard : state.keyboard;
+  let pianoLoading = null;
+  let previewId = 0;
+
+  function selectKeyboard(id) {
+    state.keyboard = id;
+    $('keyboard').value = id;
+    renderTouchPicker('keyboard');
+    saveSettings();
+  }
+
+  function prepareKeyboard() {
+    if (state.keyboard === readyKeyboard) return null;
+    if (pianoLoading) return pianoLoading;
+    toast('…');
+    pianoLoading = A.loadKit('piano').then(() => {
+      pianoLoading = null;
+      if (state.keyboard !== 'piano') return;
+      readyKeyboard = 'piano';
+      toast('🎹 Piano');
+    }, () => {
+      pianoLoading = null;
+      if (state.keyboard !== 'piano') return;
+      selectKeyboard(readyKeyboard);
+      toast(`⚠ 🎹 ${$('keyboardPicker').querySelector('strong').textContent}`, 4000);
+    });
+    return pianoLoading;
+  }
+
+  function previewChord(i) {
+    const id = ++previewId;
+    const play = () => {
+      if (id === previewId) A.preview(voicings()[i], basses()[i], readyKeyboard);
+    };
+    const loading = prepareKeyboard();
+    if (loading) loading.then(play);
+    else play();
+  }
+
   // ---- ドラムの細かい操作（⚙） ----
   function editCell(ch, i) {
     withUndo(() => {
@@ -622,7 +664,7 @@
     if (!L || state.liveOff || sendingLive) return;
     const payload = L.scene({
       names: names(state.chords), bpm: state.bpm, style: state.style, voicings: voicings(), basses: basses(),
-      beat: currentBeat(), kit: state.kit, muted: state.muted, styleEvents: A.styleEvents, rhythm: R,
+      beat: currentBeat(), keyboard: state.keyboard, kit: state.kit, muted: state.muted, styleEvents: A.styleEvents, rhythm: R,
     });
     if (!Object.keys(payload.parts).length) {
       toast('∅');
@@ -765,6 +807,7 @@
     renderSeg('barCount', String(state.bars));
     $('genre').value = state.genre;
     $('kit').value = state.kit;
+    $('keyboard').value = state.keyboard;
     renderSeg('target', state.target);
     renderSeg('color', state.color);
     renderSeg('outside', state.outside);
@@ -775,7 +818,7 @@
     $('bpmOut').textContent = state.bpm;
     $('startTonic').checked = state.startTonic;
     $('minorRef').closest('.field').hidden = state.mode !== 'minor';
-    ['key', 'style', 'genre', 'kit'].forEach(renderTouchPicker);
+    ['key', 'style', 'keyboard', 'genre', 'kit'].forEach(renderTouchPicker);
     renderTab();
     renderMute();
     renderView();
@@ -783,6 +826,7 @@
 
   // changed: 'all' か、選び直した小節の番号の配列
   function renderBars(changed) {
+    previewId++;
     const box = $('bars');
     box.dataset.count = String(state.chords.length);
     const ns = names(state.chords);
@@ -963,7 +1007,7 @@
   // ---- 再生 ----
   function playState() {
     return {
-      bpm: state.bpm, style: state.style, rhythm: state.rhythm, voicings: voicings(), bass: basses(),
+      bpm: state.bpm, style: state.style, keyboard: readyKeyboard, rhythm: state.rhythm, voicings: voicings(), bass: basses(),
       beat: currentBeat(), kit: state.kit,
     };
   }
@@ -985,11 +1029,13 @@
   }
 
   function togglePlay() {
+    previewId++;
     if (A.Player.playing) {
       A.Player.stop();
       highlight(-1);
       highlightStep(-1);
     } else {
+      prepareKeyboard();
       if (state.kit !== 'synth' && A.loadKit) {
         // 読み込み中は1小節目を待つ（Player が待つ）。読み込めなければ Synth に戻して知らせる
         if (A.kitReady && !A.kitReady(state.kit)) toast('…');
@@ -997,7 +1043,9 @@
       }
       if (A.prepareBeat) A.prepareBeat(currentBeat(), state.kit);
       A.Player.setMute(state.muted);
-      A.Player.start(playState, highlight, highlightStep, () => ({ beat: currentBeat(), kit: state.kit }));
+      A.Player.start(playState, highlight, highlightStep, () => ({
+        beat: currentBeat(), kit: state.kit, keyboardPending: state.keyboard !== readyKeyboard,
+      }));
     }
     renderPlayback();
   }
@@ -1125,6 +1173,12 @@
       updateHash();
       saveSettings();
     });
+    bindPicker('keyboard', (value) => {
+      previewId++;
+      selectKeyboard(optionOr('keyboard', value, defaults.keyboard));
+      if (state.keyboard !== 'piano') readyKeyboard = state.keyboard;
+      else prepareKeyboard();
+    });
     bindPicker('genre', (value) => {
       state.genre = value;
       renderTouchPicker('genre');
@@ -1151,7 +1205,7 @@
       const i = Number(card.dataset.i);
       if (e.target.closest('.lock')) toggleLock(i);
       else if (e.target.closest('.reroll')) rerollOne(i);
-      else if (e.target.closest('.chord')) A.preview(voicings()[i], basses()[i]);
+      else if (e.target.closest('.chord')) previewChord(i);
     });
 
     $('grid').addEventListener('click', (e) => {

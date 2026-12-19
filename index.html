@@ -95,6 +95,20 @@
         <summary aria-label="Settings" title="Settings">⚙</summary>
         <div data-only="chords">
           <div class="field">
+            <details class="touch-picker" id="keyboardPicker" name="keys-picker" hidden>
+              <summary aria-label="Keyboard">🎹 <strong></strong></summary>
+              <div class="choices"></div>
+            </details>
+            <label class="sym" for="keyboard" title="Keyboard">🎹</label>
+            <select id="keyboard" aria-label="Keyboard" title="Keyboard">
+              <option value="piano">Piano</option>
+              <option value="rhodes">Rhodes</option>
+              <option value="wurli">Wurli</option>
+              <option value="fm">FM EP</option>
+              <option value="organ">Organ</option>
+            </select>
+          </div>
+          <div class="field">
             <span class="label">Feel</span>
             <div class="seg" id="feel" role="group" aria-label="Feel">
               <button type="button" data-v="smooth" title="Mostly familiar">Smooth</button>
@@ -210,8 +224,9 @@
   <script src="js/theory.js?v=808"></script>
   <script src="js/drumsynth.js?v=groove"></script>
   <script src="js/rhythm.js?v=groove"></script>
-  <script src="js/audio.js?v=808"></script>
-  <script src="js/live.js?v=808"></script>
-  <script src="js/app.js?v=groove"></script>
+  <script src="js/keys.js?v=keys"></script>
+  <script src="js/audio.js?v=keys"></script>
+  <script src="js/live.js?v=keys"></script>
+  <script src="js/app.js?v=keys"></script>
 </body>
 </html>

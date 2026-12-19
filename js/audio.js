@@ -48,34 +48,6 @@
     setTimeout(() => bus.disconnect(), 200);
   }
 
-  function keyNote(bus, midi, t, dur, vel) {
-    const f = mtof(midi);
-    const o1 = ctx.createOscillator();
-    const o2 = ctx.createOscillator();
-    const g2 = ctx.createGain();
-    const filt = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-    o1.type = 'triangle';
-    o1.frequency.value = f;
-    o2.type = 'sine';
-    o2.frequency.value = f * 2;
-    g2.gain.value = 0.22;
-    filt.type = 'lowpass';
-    filt.frequency.value = 2600;
-    filt.Q.value = 0.5;
-    env.gain.setValueAtTime(0, t);
-    env.gain.linearRampToValueAtTime(vel, t + 0.008);
-    env.gain.setTargetAtTime(vel * 0.3, t + 0.01, 0.45);
-    env.gain.setTargetAtTime(0, t + dur, 0.07);
-    o1.connect(filt);
-    o2.connect(g2).connect(filt);
-    filt.connect(env).connect(bus);
-    o1.start(t);
-    o2.start(t);
-    o1.stop(t + dur + 0.6);
-    o2.stop(t + dur + 0.6);
-  }
-
   function bassNote(bus, midi, t, dur, vel) {
     const f = mtof(midi);
     const o1 = ctx.createOscillator();
@@ -101,39 +73,13 @@
     o2.stop(t + dur + 0.5);
   }
 
-  // ふわっと立ち上がって伸びる音（少しずらした2つの波を重ねる）
-  function padNote(bus, midi, t, dur, vel) {
-    const f = mtof(midi);
-    const filt = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-    filt.type = 'lowpass';
-    filt.frequency.value = 1600;
-    env.gain.setValueAtTime(0, t);
-    env.gain.linearRampToValueAtTime(vel, t + Math.min(0.35, dur * 0.4));
-    env.gain.setTargetAtTime(0, t + dur, 0.25);
-    filt.connect(env).connect(bus);
-    [-6, 6].forEach((cents) => {
-      const o = ctx.createOscillator();
-      o.type = 'triangle';
-      o.frequency.value = f;
-      o.detune.value = cents;
-      o.connect(filt);
-      o.start(t);
-      o.stop(t + dur + 1.2);
-    });
-  }
-
-  function chordAt(bus, voicing, bass, t, dur) {
-    const vel = 0.5 / Math.max(3, voicing.length);
-    voicing.forEach((n) => keyNote(bus, n, t, dur, vel));
-    if (bass != null) bassNote(bus, bass, t, dur, 0.32);
-  }
-
   function arpSequence(voicing, length) {
     const up = voicing.concat([voicing[0] + 12]);
     const seq = up.concat(up.slice(1, -1).reverse());
     return Array.from({ length }, (_, i) => seq[i % seq.length]);
   }
+
+  const WHOLE_BEATS = 3.88;
 
   // 弾き方ごとに、1小節ぶんの音を {inst, note, beat, dur, vel} で返す（beat と dur は拍単位）
   function styleEvents(style, voicing, bass) {
@@ -146,7 +92,7 @@
     };
     const arp = (count, dur, v) => {
       arpSequence(voicing, count).forEach((n, i) => key(n, (i * 4) / count, dur, v));
-      low(0, 3.88, 0.32);
+      low(0, WHOLE_BEATS, 0.32);
     };
 
     if (style === 'quarter') {
@@ -178,7 +124,7 @@
       low(2, 1.9, 0.3);
     } else if (style === 'pad') {
       voicing.forEach((n) => events.push({ inst: 'pad', note: n, beat: 0, dur: 3.9, vel: vel * 0.9 }));
-      low(0, 3.88, 0.26);
+      low(0, WHOLE_BEATS, 0.26);
     } else if (style === 'arp') {
       arp(8, 0.9, 0.16);
     } else if (style === 'arp16') {
@@ -189,18 +135,22 @@
       const top = voicing[voicing.length - 1];
       const mid = voicing[Math.floor(voicing.length / 2)];
       [voicing[0], top, mid, top, voicing[0], top, mid, top].forEach((n, i) => key(n, i / 2, 0.9, 0.16));
-      low(0, 3.88, 0.32);
+      low(0, WHOLE_BEATS, 0.32);
     } else {
-      chord(0, 3.88);
-      low(0, 3.88, 0.32);
+      chord(0, WHOLE_BEATS);
+      low(0, WHOLE_BEATS, 0.32);
     }
     return events;
   }
 
-  function scheduleBar(bus, style, voicing, bass, t, beat) {
-    styleEvents(style, voicing, bass).forEach((e) => {
-      const play = e.inst === 'bass' ? bassNote : e.inst === 'pad' ? padNote : keyNote;
-      play(bus, e.note, t + e.beat * beat, e.dur * beat, e.vel);
+  function scheduleBar(bus, keys, keyboard, style, voicing, bass, t, beat) {
+    const events = styleEvents(style, voicing, bass);
+    const strongest = Math.max(...events.filter((e) => e.inst !== 'bass').map((e) => e.vel));
+    events.forEach((e) => {
+      const at = t + e.beat * beat;
+      const dur = e.dur * beat;
+      if (e.inst === 'bass') bassNote(bus, e.note, at, dur, e.vel);
+      else keys(keyboard, e, at, dur, 0.8 * e.vel / strongest, kitBuffers.piano);
     });
   }
 
@@ -216,13 +166,13 @@
   const CLEAN_LEVEL = 0.5;
   const CHOKES = { ch: ['ch', 'oh'] };
 
-  // 入力 u（実際の音量の半分）→ 出力。|音量| 0.9 までは u * 2 のまま、そこから先は 1 に近づける
+  // 鍵盤のアタックとドラムが重なっても少し余裕を残す。0.9 までは素通し、それ以上は 0.96 に近づける。
   function softClipCurve() {
     const curve = new Float32Array(4097);
     for (let i = 0; i < curve.length; i++) {
       const x = ((i / (curve.length - 1)) * 2 - 1) * 2;
       const a = Math.abs(x);
-      curve[i] = a <= 0.9 ? x : Math.sign(x) * (0.9 + 0.1 * Math.tanh((a - 0.9) / 0.1));
+      curve[i] = a <= 0.9 ? x : Math.sign(x) * (0.9 + 0.06 * Math.tanh((a - 0.9) / 0.06));
     }
     return curve;
   }
@@ -275,19 +225,20 @@
     return bytes.buffer;
   }
 
-  // サンプルキットを読み込む。index.html を直接開いたときも動くよう、<script> で読み込む
+  // ドラムとピアノのサンプル。index.html を直接開いたときも動くよう、<script> で読み込む
   // （preloadKit は音を出す準備なしでファイルだけ先に読む。開いた直後に ▶ を押しても待たずに済むように）
   function preloadKit(id) {
     if (!id || id === 'synth') return Promise.resolve(true);
     if (kitScripts[id]) return kitScripts[id];
     kitScripts[id] = new Promise((resolve, reject) => {
-      if (global.DrumKits && global.DrumKits[id]) {
-        resolve(global.DrumKits[id]);
+      const bank = () => id === 'piano' ? global.PianoSamples : global.DrumKits && global.DrumKits[id];
+      if (bank()) {
+        resolve(bank());
         return;
       }
       const el = global.document.createElement('script');
       el.src = `js/kits/${id}.js`;
-      el.onload = () => (global.DrumKits && global.DrumKits[id] ? resolve(global.DrumKits[id]) : reject(new Error(id)));
+      el.onload = () => (bank() ? resolve(bank()) : reject(new Error(id)));
       el.onerror = () => reject(new Error(id));
       global.document.head.appendChild(el);
     });
@@ -301,12 +252,13 @@
     if (kitLoading[id]) return kitLoading[id];
     ensureContext();
     delete kitFailed[id];
+    const ids = id === 'piano' ? global.ChordKeys.samples : DRUM_IDS;
     kitLoading[id] = preloadKit(id)
-      .then((kit) => Promise.all(DRUM_IDS.map((ch) => new Promise((resolve, reject) => {
-        ctx.decodeAudioData(base64Buffer(kit.wav[ch]), resolve, reject);
+      .then((kit) => Promise.all(ids.map((ch) => new Promise((resolve, reject) => {
+        ctx.decodeAudioData(base64Buffer(id === 'piano' ? kit[ch] : kit.wav[ch]), resolve, reject);
       }))).then((buffers) => {
         const out = { gain: kit.gain };
-        DRUM_IDS.forEach((ch, i) => { out[ch] = buffers[i]; });
+        ids.forEach((ch, i) => { out[ch] = buffers[i]; });
         kitBuffers[id] = out;
         return true;
       }))
@@ -419,7 +371,7 @@
   const LEVEL = { o: 0.38, x: 0.7, X: 1, r: 0.7 };
 
   // ループ再生。getState() は毎小節の頭で呼ばれ、最新のコード・テンポを返す。
-  // ドラムはマスごとに少し先まで予約し、getDrums() の最新のパターンを使う（編集がすぐ聞こえる）
+  // ドラムはマスごとに少し先まで予約し、getSounds() の最新のパターンを使う（編集がすぐ聞こえる）
   const PARTS = ['chords', 'drums'];
   const Player = {
     playing: false,
@@ -432,7 +384,7 @@
     steps: [],
     drumBars: [],
     open: null,
-    start(getState, onBar, onStep, getDrums) {
+    start(getState, onBar, onStep, getSounds) {
       ensureContext();
       this.stop();
       this.playing = true;
@@ -455,6 +407,7 @@
       this.parts.drumsClean = cleanMute;
       this.chain = drumChain(this.parts.drums, sendMute);
       this.chain.clean = cleanMute;
+      const keys = global.ChordKeys.create(ctx, this.parts.chords, roomImpulse(), mtof);
       this.bar = 0;
       this.next = ctx.currentTime + 0.08;
       this.queue = [];
@@ -462,12 +415,13 @@
       this.drumBars = [];
       this.open = null;
       let latest = null;
-      const drums = () => (getDrums ? getDrums() : latest) || {};
-      // 選んであるキットが読み込めるまで（読み込めなかったら合成で）、1小節目を始めない
+      const sounds = () => (getSounds ? getSounds() : latest) || {};
+      // 鍵盤とドラムの両方がそろってから、同じ時刻に1小節目を始める。
       let waiting = true;
       const tick = () => {
         if (waiting) {
-          const kit = drums().kit;
+          const { kit, keyboardPending } = sounds();
+          if (keyboardPending) return;
           if (!kitReady(kit)) {
             if (!kitLoading[kit]) loadKit(kit).catch(() => {});
             return;
@@ -480,13 +434,13 @@
           latest = s;
           const beat = 60 / s.bpm;
           const i = this.bar % s.voicings.length;
-          scheduleBar(this.parts.chords, s.style, s.voicings[i], s.bass[i], this.next, beat);
+          scheduleBar(this.parts.chords, keys, s.keyboard, s.style, s.voicings[i], s.bass[i], this.next, beat);
           this.drumBars.push({ bar: this.bar, time: this.next, beat, pos: 0 });
           this.queue.push({ bar: i, time: this.next });
           this.next += beat * 4;
           this.bar += 1;
         }
-        this.scheduleDrums(drums());
+        this.scheduleDrums(sounds());
       };
       tick();
       this.timer = setInterval(tick, 25);
@@ -573,11 +527,12 @@
   };
 
   let previewBus = null;
-  function preview(voicing, bass) {
+  function preview(voicing, bass, keyboard) {
     ensureContext();
     if (previewBus) closeBus(previewBus);
     previewBus = newBus();
-    chordAt(previewBus, voicing, bass, ctx.currentTime + 0.02, 1.6);
+    const keys = global.ChordKeys.create(ctx, previewBus, roomImpulse(), mtof);
+    scheduleBar(previewBus, keys, keyboard, 'whole', voicing, bass, ctx.currentTime + 0.02, 1.6 / WHOLE_BEATS);
   }
 
   let drumPreview = null;
