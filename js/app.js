@@ -426,11 +426,13 @@
   }
 
   function roll(target) {
-    if (!wants('drums', target) && allLocked()) {
-      toast('🔒');
-      return;
-    }
-    act(target, rollDrums, () => { if (!allLocked()) rollChords(); });
+    const shuffle = () => {
+      if (!wants('drums', target) && allLocked()) return toast('🔒');
+      act(target, rollDrums, () => { if (!allLocked()) rollChords(); });
+    };
+    if (!A.Player.playing) return shuffle();
+    previewId++;
+    A.Player.restart(shuffle);
   }
 
   // 通知は先に出し、ドラムに合わせて弾き方が変わったときはその知らせで上書きする
@@ -1183,7 +1185,7 @@
       state.genre = value;
       renderTouchPicker('genre');
       saveSettings();
-      roll('drums');
+      act('drums', rollDrums);
     });
     bindPicker('kit', setKit);
     $('swing').addEventListener('input', (e) => setSwing(Number(e.target.value)));

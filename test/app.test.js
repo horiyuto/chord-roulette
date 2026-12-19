@@ -64,11 +64,13 @@ function openApp(hash, entries, { random = Math.random, theory = T, rhythm = R, 
       Player: {
         playing: false,
         starts: 0,
+        restarts: 0,
         start(getState, onBar, onStep, getDrums) {
           this.playing = true;
           this.starts += 1;
           Object.assign(this, { getState, onBar, onStep, getDrums });
         },
+        restart(change) { this.restarts += 1; change(); },
         stop() { this.playing = false; },
         setMute(muted) { this.muted = Object.assign({}, muted); },
       },
@@ -315,6 +317,7 @@ test('🎹 / 🎹🥁 / 🥁 picks what 🎲 changes; tabs only switch the view 
   let before = app.names();
 
   app.node('roll').click();
+  assert.equal(player.restarts, 1, '🎹🥁 goes back to the downbeat');
   assert.notDeepEqual(app.names(), before, '🎹🥁 changes the chords');
   assert.equal(app.hashParam('rhythm'), 'box', '🎹🥁 changes the drums');
   const drums = app.hashParam('d');
@@ -323,6 +326,7 @@ test('🎹 / 🎹🥁 / 🥁 picks what 🎲 changes; tabs only switch the view 
   assert.equal(app.settings().target, 'chords');
   before = app.names();
   app.node('roll').click();
+  assert.equal(player.restarts, 2, '🎹 restarts the unchanged drums too');
   assert.notDeepEqual(app.names(), before);
   assert.equal(app.hashParam('d'), drums, '🎹 keeps the drums');
 
@@ -337,10 +341,12 @@ test('🎹 / 🎹🥁 / 🥁 picks what 🎲 changes; tabs only switch the view 
   assert.equal(app.beat().name, R.decode(app.hashParam('d')).name, 'the next drum step already plays the new beat');
 
   app.tab('chords');
+  assert.equal(player.restarts, 3, '🥁 restarts the unchanged chords too');
   assert.deepEqual(app.names(), chords);
   assert.equal(app.node('bpm').value, 96);
   assert.equal(player.playing, true);
   assert.equal(player.starts, 1, 'switching tabs does not restart playback');
+  assert.equal(player.restarts, 3);
   const sound = player.getState();
   assert.equal(sound.rhythm, 'box');
   assert.equal(sound.beat.name, app.beat().name);
@@ -348,6 +354,27 @@ test('🎹 / 🎹🥁 / 🥁 picks what 🎲 changes; tabs only switch the view 
   assert.equal(app.hashParam('mel'), null);
   assert.equal(app.node('lockDrums'), undefined);
   assert.equal(app.node('rhythm'), undefined, 'the Chords tab has no rhythm picker');
+});
+
+test('only a full shuffle during playback restarts the loop, including the keyboard shortcuts', () => {
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], { random: seeded(9) });
+  const player = app.window.ChordAudio.Player;
+  app.node('roll').click();
+  assert.equal(player.playing, false);
+  app.node('play').click();
+  app.clickBar(0, '.reroll');
+  app.clickBar(1, '.lock');
+  app.node('back').click();
+  app.node('like').click();
+  app.node('dislike').click();
+  app.node('genre').change({ target: { value: 'jazz' } });
+  assert.equal(player.restarts, 0);
+  for (const key of ['Enter', 'r', 'c', 'd']) app.document.keydown({ key, target: {}, preventDefault() {} });
+  assert.equal(player.restarts, 4);
+  app.node('play').click();
+  app.node('roll').click();
+  assert.equal(player.restarts, 4);
+  assert.equal(player.playing, false);
 });
 
 test('drum suggestions follow the chords, and chord suggestions follow the drums', () => {
@@ -632,7 +659,7 @@ test('the Live button is on by default and sends the notes that are playing as o
   app.node('liveOn').change({ target: { checked: true } });
   assert.equal(app.node('sendLive').hidden, false);
   assert.equal(app.settings().liveOff, false);
-  app.node('keyboard').change({ target: { value: 'wurli' } });
+  app.node('keyboard').change({ target: { value: 'fm' } });
   app.node('sendLive').click();
   await flush();
   assert.equal(posts.length, 1);
@@ -646,7 +673,7 @@ test('the Live button is on by default and sends the notes that are playing as o
   app.clickBar(0, '.chord');
   app.clickBar(1, '.chord');
   const [c, f] = app.previews;
-  assert.equal(posts[0].body.keyboard, 'wurli');
+  assert.equal(posts[0].body.keyboard, 'fm');
   assert.equal(c.keyboard, posts[0].body.keyboard);
   assert.equal(parts.keys.clip, 'C F');
   assert.deepEqual(parts.keys.notes.filter((n) => n.start === 0).map((n) => n.pitch), c.notes);
@@ -733,6 +760,45 @@ test('a piano failure restores the playing keyboard, never a stale selection or 
   assert.equal(app.settings().keyboard, 'rhodes');
   assert.equal(player.getState().keyboard, 'rhodes');
   assert.equal(player.starts, 1);
+  assert.equal(app.previews.length, 0);
+});
+
+test('a saved Wurli selection becomes Rhodes for previews, loops and Live without loading a sample', async () => {
+  const posts = [];
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], {
+    settings: { keyboard: 'wurli', feel: 'smooth' },
+    fetch: async (_, init) => {
+      posts.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ ok: true, scene: 9, warnings: [] }) };
+    },
+  });
+  assert.deepEqual(app.node('keyboard').options.map((o) => o.value), ['piano', 'rhodes', 'fm', 'organ']);
+  assert.equal(app.node('keyboard').value, 'rhodes');
+  assert.equal(app.settings().keyboard, 'rhodes');
+  assert.equal(app.settings().feel, 'smooth');
+  app.clickBar(0, '.chord');
+  app.node('play').click();
+  app.node('sendLive').click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.previews[0].keyboard, 'rhodes');
+  assert.equal(app.window.ChordAudio.Player.getState().keyboard, 'rhodes');
+  assert.equal(posts[0].keyboard, 'rhodes');
+  assert.deepEqual(app.kits, []);
+});
+
+test('shuffling just the drums also cancels a pending piano preview', async () => {
+  let finish;
+  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], {
+    settings: { target: 'drums' },
+    loadKit: () => new Promise((resolve) => { finish = resolve; }),
+  });
+  app.node('play').click();
+  app.node('keyboard').change({ target: { value: 'piano' } });
+  app.clickBar(0, '.chord');
+  app.node('roll').click();
+  finish();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(app.window.ChordAudio.Player.getState().keyboard, 'piano');
   assert.equal(app.previews.length, 0);
 });
 
