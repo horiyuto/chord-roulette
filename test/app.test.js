@@ -596,22 +596,37 @@ test('MIDI download and step-table copy use the current beat and tempo', async (
   assert.equal(app.node('toast').textContent, '⧉ Copied');
 });
 
-test('the Live button is opt-in and sends the notes that are playing as one scene', async () => {
+test('the Live button is on by default and sends the notes that are playing as one scene', async () => {
   const posts = [];
   let reply = { ok: true, scene: 9, warnings: [] };
   const fetch = (url, init) => {
     posts.push({ url, init, body: JSON.parse(init.body) });
     return Promise.resolve({ ok: true, json: () => Promise.resolve(reply) });
   };
-  const app = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2&style=quarter&rhythm=eight', [], { fetch });
+  const hash = '#m=major&k=0&c=I.maj_IV.maj&t=90&b=2&style=quarter&rhythm=eight';
+  const app = openApp(hash, [], { fetch });
   const flush = () => new Promise((resolve) => setImmediate(resolve));
-  assert.equal(app.node('sendLive').hidden, true, 'no button and no request to 127.0.0.1 until it is turned on');
+  assert.equal(app.node('sendLive').hidden, false);
+  assert.equal(app.node('liveOn').checked, true);
+  await flush();
+  assert.equal(posts.length, 0, 'no request to 127.0.0.1 until the button is pressed');
+
+  // ⚙ でオフにしたら隠れて送らない。開き直してもオフのまま
+  app.node('liveOn').change({ target: { checked: false } });
+  assert.equal(app.node('sendLive').hidden, true);
+  assert.equal(app.settings().liveOff, true);
   app.node('sendLive').click();
+  await flush();
   assert.equal(posts.length, 0);
+  const reopened = openApp(hash, [], { fetch, settings: app.settings() });
+  assert.equal(reopened.node('sendLive').hidden, true);
+  assert.equal(reopened.node('liveOn').checked, false);
+  // 以前の版が設定を触らなくても保存していた live: false では隠さない
+  assert.equal(openApp(hash, [], { fetch, settings: { live: false, kit: 'tr808' } }).node('sendLive').hidden, false);
 
   app.node('liveOn').change({ target: { checked: true } });
   assert.equal(app.node('sendLive').hidden, false);
-  assert.equal(app.settings().live, true);
+  assert.equal(app.settings().liveOff, false);
   app.node('sendLive').click();
   await flush();
   assert.equal(posts.length, 1);
@@ -650,12 +665,11 @@ test('the Live button is opt-in and sends the notes that are playing as one scen
   assert.equal(app.node('toast').textContent, '⚠ Live · Scene 10 · Drums: no instrument');
 
   // 中継が動いていない・Live につながらない
-  const down = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], { settings: { live: true } });
+  const down = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', []);
   down.node('sendLive').click();
   await flush();
   assert.equal(down.node('toast').textContent, '⚠ No bridge');
   const noLive = openApp('#m=major&k=0&c=I.maj_IV.maj&t=90&b=2', [], {
-    settings: { live: true },
     fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve({ ok: false, code: 'live', error: 'not reachable' }) }),
   });
   noLive.node('sendLive').click();
