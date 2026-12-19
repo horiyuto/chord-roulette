@@ -596,7 +596,7 @@ test('MIDI download and step-table copy use the current beat and tempo', async (
   assert.equal(app.node('toast').textContent, '⧉ Copied');
 });
 
-test('→ Live is opt-in and sends the notes that are playing as one scene', async () => {
+test('the Live button is opt-in and sends the notes that are playing as one scene', async () => {
   const posts = [];
   let reply = { ok: true, scene: 9, warnings: [] };
   const fetch = (url, init) => {

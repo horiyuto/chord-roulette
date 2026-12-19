@@ -126,8 +126,8 @@ Patternarium（ランダムに作ったパターンを掛け合わせ、票の�
 必要なもの: Ableton Live 12 に [AbletonMCP](https://github.com/ahujasid/ableton-mcp) の Remote Script を入れ、Control Surface で選んでおくこと（127.0.0.1:9877）、Python 3。
 
 1. 中継を起動する: `tools/live_bridge.cmd` をダブルクリック（または `python tools/live_bridge.py`）。ウィンドウは開いたままにします。止めるときは Ctrl+C
-2. ⚙ の一番下の **Ableton Live** をオンにすると、↶ の横に **→ Live** ボタンが出ます（S キーでも送れます）
-3. 🎲 で選んで、いいと思ったら **→ Live**。押すたびに一番下へシーンが1つ増えます
+2. ⚙ の一番下の **Ableton Live** をオンにすると、↶ の横に Live のボタン（左に縦線・右に横線のアイコン）が出ます（S キーでも送れます）
+3. 🎲 で選んで、いいと思ったらこのボタンを押します。押すたびに一番下へシーンが1つ増えます
 
 - トラックは名前（`Keys`・`Bass`・`Drums` の MIDI トラック）で探して使い回し、無ければ作って音源を入れます（E-Piano Classic・Basic Mello Bass・808 Core Kit。🔈 Acoustic なら Rockhaven Kit）。ミュート中のパートは送りません
 - ドラムは GM のノート番号で送ります。808 Core Kit には Ride がないので、Ride（51）は Cymbal（49）のパッドに置き換えます
